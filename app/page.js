@@ -441,6 +441,15 @@ export default function FitPattrn() {
 
         <section style={S.previewCol}>
           <div style={S.previewHead}>
+            <span style={S.previewTitle}>How it will look</span>
+            <span style={S.flatStyleTag}>{styleLabelOf(style)}</span>
+          </div>
+          <div style={S.flatStage}>
+            <SkirtFlat style={style} d={d} view="front" />
+            <SkirtFlat style={style} d={d} view="back" />
+          </div>
+
+          <div style={{ ...S.previewHead, marginTop: 20 }}>
             <span style={S.previewTitle}>Cutting layout — both panels</span>
             <label style={S.saToggle}>
               <input type="checkbox" checked={showSA} onChange={(e) => setShowSA(e.target.checked)} />
@@ -645,6 +654,80 @@ function drawPanel(d, kind, ox, scale, PAD, showSA) {
   return parts;
 }
 
+// Technical flat sketch of the finished skirt, reshaped per style.
+function SkirtFlat({ style, d, view }) {
+  const isBack = view === "back";
+  // Proportional shape: waist width, hip width, hem width (relative units)
+  const waistW = 60;
+  const hipW = 78;
+  // hem flare/taper per style (visual proportion)
+  const hemByStyle = {
+    straight: 78,
+    pencil: 66,
+    semi: 104,
+    medium: 120,
+    full: 150,
+  };
+  const hemW = hemByStyle[style] || 78;
+  const cx = 110;
+  const topY = 30;
+  const hipY = 70;
+  const hemY = 235;
+  const hemDrop = hemW > hipW ? Math.min((hemW - hipW) * 0.12, 16) : 0;
+
+  const wL = cx - waistW / 2, wR = cx + waistW / 2;
+  const hL = cx - hipW / 2, hR = cx + hipW / 2;
+  const mL = cx - hemW / 2, mR = cx + hemW / 2;
+
+  // body outline
+  const outline = `M ${wL} ${topY}
+    Q ${wL - 2} ${hipY - 8} ${hL} ${hipY}
+    Q ${hL - (mL < hL ? 4 : -2)} ${(hipY + hemY) / 2} ${mL} ${hemY + hemDrop}
+    Q ${cx} ${hemY + hemDrop + 10} ${mR} ${hemY + hemDrop}
+    Q ${hR + (mR > hR ? 4 : -2)} ${(hipY + hemY) / 2} ${hR} ${hipY}
+    Q ${wR + 2} ${hipY - 8} ${wR} ${topY}
+    Q ${cx} ${topY - 8} ${wL} ${topY} Z`;
+
+  return (
+    <div style={S.flatBox}>
+      <svg viewBox="0 0 220 285" style={{ width: "100%", height: "auto" }}>
+        {/* waistband */}
+        <rect x={wL} y={topY - 12} width={waistW} height={12} rx={2}
+          fill="none" stroke={BLUE} strokeWidth="1.5" />
+        {/* body */}
+        <path d={outline} fill="rgba(31,111,168,0.05)" stroke={BLUE} strokeWidth="1.6" />
+        {/* darts (front = 2 per side hint, back = 1) */}
+        {isBack ? (
+          <>
+            <line x1={cx - 14} y1={topY} x2={cx - 14} y2={topY + 34} stroke={CHAR} strokeWidth="0.8" />
+            <line x1={cx + 14} y1={topY} x2={cx + 14} y2={topY + 34} stroke={CHAR} strokeWidth="0.8" />
+            {/* CB zipper */}
+            <line x1={cx} y1={topY} x2={cx} y2={topY + 48} stroke={ORANGE} strokeWidth="2" />
+            <text x={cx + 4} y={topY + 30} fontSize="7" fill={ORANGE}>zip</text>
+            {/* kick pleat hint when long */}
+            {d.pleat && (
+              <line x1={cx} y1={hemY - 40} x2={cx} y2={hemY + hemDrop} stroke={CHAR} strokeWidth="0.8" strokeDasharray="3 2" />
+            )}
+          </>
+        ) : (
+          <>
+            <line x1={cx - 20} y1={topY} x2={cx - 20} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
+            <line x1={cx - 8} y1={topY} x2={cx - 8} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
+            <line x1={cx + 8} y1={topY} x2={cx + 8} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
+            <line x1={cx + 20} y1={topY} x2={cx + 20} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
+            {/* CF fold line */}
+            <line x1={cx} y1={topY} x2={cx} y2={hemY + hemDrop} stroke={CHAR} strokeWidth="0.5" strokeDasharray="2 3" opacity="0.5" />
+          </>
+        )}
+        {/* hem stitch line */}
+        <path d={`M ${mL + 4} ${hemY + hemDrop - 4} Q ${cx} ${hemY + hemDrop + 5} ${mR - 4} ${hemY + hemDrop - 4}`}
+          fill="none" stroke={CHAR} strokeWidth="0.5" strokeDasharray="2 2" opacity="0.6" />
+      </svg>
+      <span style={S.flatLabel}>{isBack ? "Back" : "Front"}</span>
+    </div>
+  );
+}
+
 function BothPanels({ d, showSA, watermark }) {
   const scale = 12;
   const PAD = 44;
@@ -711,6 +794,10 @@ const S = {
   previewTitle: { fontSize: 13, fontWeight: 700, color: INK },
   saToggle: { display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: CHAR, cursor: "pointer" },
   previewStage: { background: PAPER, border: "1px solid #E8E4DD", borderRadius: 10, overflow: "hidden", padding: 4 },
+  flatStage: { display: "flex", gap: 14, justifyContent: "center", background: "#FBFAF8", border: "1px solid #E8E4DD", borderRadius: 10, padding: "14px 10px" },
+  flatBox: { flex: "1 1 0", maxWidth: 150, display: "flex", flexDirection: "column", alignItems: "center", gap: 4 },
+  flatLabel: { fontSize: 11, color: "#8B8780", fontWeight: 600 },
+  flatStyleTag: { fontSize: 12, color: BLUE, fontWeight: 700 },
   genBlock: { marginTop: 16 },
   trialBox: { display: "flex", flexDirection: "column", gap: 10 },
   paidBox: { display: "flex", flexDirection: "column", gap: 6, textAlign: "center" },
