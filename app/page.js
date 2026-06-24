@@ -198,14 +198,7 @@ export default function FitPattrn() {
   return (
     <div style={S.app}>
       <header style={S.header}>
-        <div style={S.logo}>
-          <Mark />
-          <div style={S.wordmark}>
-            <span style={{ color: BLUE }}>Fit</span>
-            <span style={{ color: ORANGE }}>Pattrn</span>
-          </div>
-        </div>
-        <span style={S.tagline}>Patterns that actually fit</span>
+        <img src="/fitpattrn-logo.png" alt="FitPattrn — Patterns that actually fit" style={S.logoImg} />
       </header>
 
       <main style={S.main}>
@@ -471,6 +464,7 @@ const S = {
   app: { minHeight: "100vh", background: PAPER, fontFamily: font, color: INK },
   header: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "20px 28px", borderBottom: "1px solid #E2DED7", background: "#FBFAF8", flexWrap: "wrap", gap: 10 },
   logo: { display: "flex", alignItems: "center", gap: 12 },
+  logoImg: { height: 46, width: "auto", display: "block" },
   wordmark: { fontSize: 26, fontWeight: 800, letterSpacing: "-0.5px" },
   tagline: { color: CHAR, fontSize: 14, fontStyle: "italic", opacity: 0.8 },
   main: { maxWidth: 1160, margin: "0 auto", padding: "32px 28px 64px", display: "grid", gridTemplateColumns: "1fr 1.1fr", gap: 36, alignItems: "start" },
