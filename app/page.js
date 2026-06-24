@@ -156,15 +156,20 @@ function downloadPattern(d, watermark) {
 }
 
 const FIELDS = [
-  { id: "waist", label: "Waist", hint: "Natural waistline", def: 28 },
-  { id: "hip", label: "Hip", hint: "Fullest part", def: 37.5 },
-  { id: "bustDistance", label: "Bust distance", hint: "Apex to apex", def: 7 },
-  { id: "skirtLength", label: "Skirt length", hint: "Waist to hem", def: 22 },
+  { id: "waist", label: "Waist", hint: "Natural waistline", def: 28,
+    how: "Find your natural waistline \u2014 the narrowest part of your torso, usually just above the belly button. Wrap the tape around, keep it level and snug but not tight, and breathe normally. Don\u2019t suck in." },
+  { id: "hip", label: "Hip", hint: "Fullest part", def: 37.5,
+    how: "Stand with feet together. Measure around the fullest part of your hips and seat (usually 7\u20138 inches below the waist). Keep the tape level all the way around and parallel to the floor." },
+  { id: "bustDistance", label: "Bust distance", hint: "Apex to apex", def: 7,
+    how: "Measure the horizontal distance from one bust point (apex) to the other, while wearing your usual bra. This sets where the front darts point." },
+  { id: "skirtLength", label: "Skirt length", hint: "Waist to hem", def: 22,
+    how: "Decide where you want the hem to fall. Measure straight down from your natural waistline to that point (e.g. the knee for standard length). Stand naturally while measuring." },
 ];
 
 export default function FitPattrn() {
   const [m, setM] = useState(Object.fromEntries(FIELDS.map((f) => [f.id, f.def])));
   const [showSA, setShowSA] = useState(true);
+  const [openHow, setOpenHow] = useState(null);
   const [generated, setGenerated] = useState(null);
   const [paying, setPaying] = useState(false);
 
@@ -205,9 +210,12 @@ export default function FitPattrn() {
         <section>
           <p style={S.eyebrow}>Step 1 — Measurements</p>
           <h2 style={S.h2}>Enter in inches</h2>
+          <p style={S.measTip}>
+            Use a soft measuring tape and wear fitted clothing or underwear. Keep the tape snug, not tight \u2014 and have someone help if you can, it\u2019s more accurate.
+          </p>
           <div style={S.fields}>
             {FIELDS.map((f) => (
-              <label key={f.id} style={S.field}>
+              <div key={f.id} style={S.field}>
                 <span style={S.fieldLabel}>{f.label}</span>
                 <span style={S.fieldHint}>{f.hint}</span>
                 <div style={S.inputWrap}>
@@ -222,7 +230,15 @@ export default function FitPattrn() {
                   />
                   <span style={S.unit}>in</span>
                 </div>
-              </label>
+                <button
+                  type="button"
+                  onClick={() => setOpenHow(openHow === f.id ? null : f.id)}
+                  style={S.howBtn}
+                >
+                  {openHow === f.id ? "\u2715 Close" : "How to measure"}
+                </button>
+                {openHow === f.id && <p style={S.howText}>{f.how}</p>}
+              </div>
             ))}
           </div>
 
@@ -474,6 +490,9 @@ const S = {
   field: { display: "flex", flexDirection: "column", gap: 3 },
   fieldLabel: { fontWeight: 600, fontSize: 14 },
   fieldHint: { fontSize: 12, color: "#8B8780" },
+  measTip: { fontSize: 12.5, color: "#6B6760", lineHeight: 1.6, margin: "-8px 0 16px", background: "#F7F5F0", padding: "10px 12px", borderRadius: 8, border: "1px solid #ECE8E1" },
+  howBtn: { alignSelf: "flex-start", marginTop: 6, background: "transparent", border: "none", color: BLUE, fontSize: 12, fontWeight: 600, cursor: "pointer", padding: 0, fontFamily: font, textDecoration: "underline" },
+  howText: { fontSize: 12.5, color: "#5A5650", lineHeight: 1.6, marginTop: 6, background: "#F7F5F0", padding: "10px 12px", borderRadius: 8, border: "1px solid #ECE8E1" },
   inputWrap: { position: "relative", marginTop: 4 },
   input: { width: "100%", padding: "11px 38px 11px 12px", border: "1px solid #D9D5CE", borderRadius: 8, fontSize: 15, background: "#fff", boxSizing: "border-box", fontFamily: font },
   unit: { position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", color: "#A8A39A", fontSize: 13, fontWeight: 600 },
