@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { jsPDF } from "jspdf";
 
 // ── FitPattrn — Basic Skirt Block ────────────────────────────────────────────
@@ -113,51 +113,56 @@ function panelSegments(d, kind) {
   line(gx, hy - 15, gx, hy + 15, "grain");
   const dart = (c, o, dep) => { const cx = X(c), half = (o / 2) * MM, ty = Y(dep); line(cx - half, wy, cx, ty); line(cx + half, wy, cx, ty); };
 
-  // Connecting notches: small triangle marks cut into an edge.
-  // dir: +1 notch points right/down (into panel), -1 left/up.
-  const notch = (nx, ny, edge) => {
-    const s = 2.2 * MM / 25.4 * 4; // ~ small notch in mm scale
-    const m = 2.2; // notch half-size in mm
+  // Connecting notches with a number + label. Matching numbers on front/back
+  // panels mark seams that sew together.
+  const dirIn = isBack ? 1 : -1;
+  const notch = (nx, ny, edge, num, label) => {
+    const m = 2.2;
     if (edge === "top") {
       segs.push({ x1: nx - m, y1: ny, x2: nx, y2: ny + m, style: "notch" });
       segs.push({ x1: nx, y1: ny + m, x2: nx + m, y2: ny, style: "notch" });
     } else if (edge === "bottom") {
       segs.push({ x1: nx - m, y1: ny, x2: nx, y2: ny - m, style: "notch" });
       segs.push({ x1: nx, y1: ny - m, x2: nx + m, y2: ny, style: "notch" });
-    } else { // side edge (vertical), notch points inward (left for back-side, etc.)
+    } else {
       segs.push({ x1: nx, y1: ny - m, x2: nx - m * dirIn, y2: ny, style: "notch" });
       segs.push({ x1: nx - m * dirIn, y1: ny, x2: nx, y2: ny + m, style: "notch" });
     }
+    // label text placed just inside the panel from the notch
+    if (num || label) {
+      const tx = edge === "top" ? nx : edge === "bottom" ? nx : nx - m * dirIn * 2.6;
+      const ty = edge === "top" ? ny + 7 : edge === "bottom" ? ny - 5 : ny + 1.2;
+      const txt = (num ? num + " " : "") + (label || "");
+      segs.push({ label: txt, lx: tx, ly: ty, anchor: edge === "side" || !edge ? (isBack ? "start" : "end") : "center", style: "label" });
+    }
   };
-  // which way the side-seam notch points inward
-  const dirIn = isBack ? 1 : -1;
 
-  // HIP notches — both straight edge and side seam, at hip line
-  notch(sx, hy, "sideC");      // straight (CB/CF) edge at hip
-  notch(ex, hy, "sideS");      // side seam at hip
-  // ORIGINAL HEM notches — both edges at hem
-  notch(sx, myLevel, "bottom");
-  notch(hemSideX, mySide, "bottom");
+  // ① SIDE SEAM AT HIP — front side ↔ back side
+  notch(ex, hy, "side", "", "side");
+  // ② SIDE SEAM AT HEM — front side ↔ back side
+  notch(hemSideX, mySide, "bottom", "", "side");
+  // ④ HIP on straight edge — alignment (front CF ↔ back CB)
+  notch(sx, hy, "side", "", "hip");
+  // ORIGINAL HEM on straight edge (no pairing number, just a guide)
+  notch(sx, myLevel, "bottom", "", "hem");
 
   if (isBack) {
     dart(sideWaist / 2, d.backDart.opening, d.backDart.depth);
-    // DART OPENING notches at the waist (both legs of the dart)
     const dc = X(sideWaist / 2), dh = (d.backDart.opening / 2) * MM;
-    notch(dc - dh, wy, "top");
-    notch(dc + dh, wy, "top");
+    notch(dc - dh, wy, "top", "", "dart");
+    notch(dc + dh, wy, "top", "", "");
     line(sx, Y(0), sx, Y(7), "zip");
-    // ZIPPER notch 7" below NCB, and LINING notch 4/8" below that
-    notch(sx, Y(7), "sideZ");
-    notch(sx, Y(7.5), "sideL");
+    // ③ ZIPPER STOP (7" below center back) + lining notch
+    notch(sx, Y(7), "side", "", "zipper end");
+    notch(sx, Y(7.5), "side", "", "lining");
     if (d.pleat) { line(sx, Y(d.pleat.down), X(d.pleat.wide), Y(d.pleat.down), "dash"); line(X(d.pleat.wide), Y(d.pleat.down), X(d.pleat.wide), my, "dash"); }
   } else {
     const d1 = d.halfBust, d2 = (d1 + sideWaist) / 2;
     dart(d1, d.frontDart.opening, d.frontDart.depth);
     dart(d2, d.frontDart.opening, d.frontDart.depth);
-    // DART OPENING notches for both front darts
     const fh = (d.frontDart.opening / 2) * MM;
-    notch(X(d1) - fh, wy, "top"); notch(X(d1) + fh, wy, "top");
-    notch(X(d2) - fh, wy, "top"); notch(X(d2) + fh, wy, "top");
+    notch(X(d1) - fh, wy, "top", "", "dart"); notch(X(d1) + fh, wy, "top", "", "");
+    notch(X(d2) - fh, wy, "top", "", "dart"); notch(X(d2) + fh, wy, "top", "", "");
   }
   line(sx - leftSA * MM, wy - topSA * MM, swx + sideSA * MM, swy - topSA * MM, "cut");
   line(swx + sideSA * MM, swy - topSA * MM, ex + sideSA * MM, hy, "cut");
@@ -184,6 +189,13 @@ function tilePanel(doc, panel, watermark) {
       doc.setLineWidth(0.2); doc.setDrawColor(180); doc.setLineDashPattern([], 0);
       doc.rect(PMARGIN, PMARGIN, usableW, usableH);
       for (const s of panel.segs) {
+        if (s.style === "label") {
+          const lx = PMARGIN + (s.lx - offX), ly = PMARGIN + (s.ly - offY);
+          if (lx < PMARGIN || lx > A4.w - PMARGIN || ly < PMARGIN || ly > A4.h - PMARGIN) continue;
+          doc.setFontSize(7); doc.setTextColor(40); doc.setLineDashPattern([], 0);
+          doc.text(s.label, lx, ly, { align: s.anchor === "end" ? "right" : s.anchor === "start" ? "left" : "center" });
+          continue;
+        }
         const x1 = PMARGIN + (s.x1 - offX), y1 = PMARGIN + (s.y1 - offY);
         const x2 = PMARGIN + (s.x2 - offX), y2 = PMARGIN + (s.y2 - offY);
         if (Math.max(x1, x2) < PMARGIN || Math.min(x1, x2) > A4.w - PMARGIN) continue;
@@ -220,7 +232,54 @@ function drawCover(doc, d, watermark) {
   doc.setLineWidth(0.3); doc.setDrawColor(0); doc.rect(PMARGIN, 65, 50, 50);
   doc.setFontSize(8); doc.setTextColor(60); doc.text("Print at 100% (no scaling). This square must measure 50mm.", PMARGIN, 122);
   doc.text("Tape sheets matching the overlap edges and the page grid.", PMARGIN, 128);
+  doc.setTextColor(90);
+  doc.text("Drafted for non-stretch (woven) fabric. Not for knits or stretch fabric.", PMARGIN, 134);
+  doc.setFontSize(8); doc.setTextColor(60);
+  doc.text("Notches (small triangle marks) help you align and join the pieces:", PMARGIN, 148);
+  doc.text("\u2022 'side' notches on Front and Back mark the side seams that sew together.", PMARGIN, 154);
+  doc.text("\u2022 'hip' marks the hip line for alignment. 'zipper end' marks where the back zipper stops.", PMARGIN, 160);
+  doc.text("\u2022 'dart' marks fold points at the waist. Match labels on Front and Back when sewing.", PMARGIN, 166);
   if (watermark) { doc.setFontSize(16); doc.setTextColor(200); doc.text("TRIAL COPY — watermarked", PMARGIN, 140); }
+}
+
+// Waistband: a long strip, cut 2, with a lengthwise fold line and notches.
+function waistbandSegments(d) {
+  const wb = d.waistband;            // { length, width } in inches
+  const segs = [];
+  const line = (x1, y1, x2, y2, style) => segs.push({ x1, y1, x2, y2, style: style || "net" });
+  const sa = 0.5;                    // 4/8" seam allowance around the band
+  const L = wb.length, W = wb.width;
+  const ox = sa, oy = sa;            // net rectangle offset by SA
+  const X = (i) => (ox + i) * MM;
+  const Y = (i) => (oy + i) * MM;
+  // net rectangle
+  line(X(0), Y(0), X(L), Y(0));
+  line(X(L), Y(0), X(L), Y(W));
+  line(X(L), Y(W), X(0), Y(W));
+  line(X(0), Y(W), X(0), Y(0));
+  // lengthwise fold line down the middle
+  line(X(0), Y(W / 2), X(L), Y(W / 2), "dash");
+  // SA cut line
+  line(X(-sa) , Y(-sa), X(L + sa), Y(-sa), "cut");
+  line(X(L + sa), Y(-sa), X(L + sa), Y(W + sa), "cut");
+  line(X(L + sa), Y(W + sa), X(-sa), Y(W + sa), "cut");
+  line(X(-sa), Y(W + sa), X(-sa), Y(-sa), "cut");
+  // notches: center back (at 6/8 from right end per overlap), side seams at quarter points
+  const cbAt = L - 0.75;             // CB end (overlap side)
+  segs.push({ x1: X(cbAt) - 2.2, y1: Y(0), x2: X(cbAt), y2: Y(0) + 2.2, style: "notch" });
+  segs.push({ x1: X(cbAt), y1: Y(0) + 2.2, x2: X(cbAt) + 2.2, y2: Y(0), style: "notch" });
+  segs.push({ label: "center back", lx: X(cbAt), ly: Y(0) + 7, anchor: "center", style: "label" });
+  // side seam marks roughly half-waist along
+  const halfWaist = (L - 1.75) / 2 + 0.5;
+  for (const pos of [halfWaist]) {
+    segs.push({ x1: X(pos) - 2.2, y1: Y(0), x2: X(pos), y2: Y(0) + 2.2, style: "notch" });
+    segs.push({ x1: X(pos), y1: Y(0) + 2.2, x2: X(pos) + 2.2, y2: Y(0), style: "notch" });
+    segs.push({ label: "side", lx: X(pos), ly: Y(0) + 7, anchor: "center", style: "label" });
+  }
+  segs.push({ label: "fold", lx: X(2), ly: Y(W / 2) - 1.5, anchor: "center", style: "label" });
+  const bboxW = (L + sa * 2) * MM;
+  const bboxH = (W + sa * 2) * MM;
+  return { segs, bboxW, bboxH, label: "Waistband \u00b7 cut twice" };
 }
 
 function buildPatternPDF(d, watermark) {
@@ -288,6 +347,13 @@ function drawSingleTile(doc, panel, localIdx, watermark) {
   doc.setLineWidth(0.2); doc.setDrawColor(180); doc.setLineDashPattern([], 0);
   doc.rect(PMARGIN, PMARGIN, usableW, usableH);
   for (const s of panel.segs) {
+    if (s.style === "label") {
+      const lx = PMARGIN + (s.lx - offX), ly = PMARGIN + (s.ly - offY);
+      if (lx < PMARGIN || lx > A4.w - PMARGIN || ly < PMARGIN || ly > A4.h - PMARGIN) continue;
+      doc.setFontSize(7); doc.setTextColor(40); doc.setLineDashPattern([], 0);
+      doc.text(s.label, lx, ly, { align: s.anchor === "end" ? "right" : s.anchor === "start" ? "left" : "center" });
+      continue;
+    }
     const x1 = PMARGIN + (s.x1 - offX), y1 = PMARGIN + (s.y1 - offY);
     const x2 = PMARGIN + (s.x2 - offX), y2 = PMARGIN + (s.y2 - offY);
     if (Math.max(x1, x2) < PMARGIN || Math.min(x1, x2) > A4.w - PMARGIN) continue;
@@ -364,19 +430,60 @@ export default function FitPattrn() {
     }, 50);
   };
 
-  const handleGenerate = (tier) => {
+  const handleGenerate = async (tier) => {
     if (tier === "paid") {
       setPaying(true);
-      setTimeout(() => {
+      try {
+        // Remember the chosen measurements/style so we can build the PDF on return.
+        if (typeof window !== "undefined") {
+          window.sessionStorage.setItem("fitpattrn_order", JSON.stringify({ m, style }));
+        }
+        const res = await fetch("/api/create-payment", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ productName: `FitPattrn — ${styleLabelOf(style)} skirt pattern` }),
+        });
+        const data = await res.json();
+        if (data.checkoutUrl) {
+          window.location.href = data.checkoutUrl; // go to PayMongo's secure page
+          return;
+        }
         setPaying(false);
-        setGenerated("paid");
-        downloadPattern(d, false);
-      }, 1400);
+        alert(data.error || "Could not start payment. Please try again.");
+      } catch (e) {
+        setPaying(false);
+        alert("Could not reach the payment service. Please try again.");
+      }
     } else {
       setGenerated("trial");
       downloadPattern(d, true);
     }
   };
+
+  // When the customer returns from PayMongo with ?paid=1, build & download the clean PDF.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("paid") === "1") {
+      try {
+        const saved = JSON.parse(window.sessionStorage.getItem("fitpattrn_order") || "null");
+        const dd = saved ? draftSkirt({
+          waist: Number(saved.m.waist) || 0,
+          hip: Number(saved.m.hip) || 0,
+          bustDistance: Number(saved.m.bustDistance) || 0,
+          skirtLength: Number(saved.m.skirtLength) || 0,
+        }) : d;
+        if (saved) dd.style = saved.style;
+        setGenerated("paid");
+        downloadPattern(dd, false);
+      } catch (e) {
+        setGenerated("paid");
+        downloadPattern(d, false);
+      }
+      // clean the URL so a refresh doesn't re-download
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
 
   return (
     <div style={S.app}>
@@ -440,16 +547,19 @@ export default function FitPattrn() {
         </section>
 
         <section style={S.previewCol}>
-          <div style={S.previewHead}>
-            <span style={S.previewTitle}>How it will look</span>
+          <div style={S.flatHeadRow}>
+            <span style={S.flatMiniTitle}>How it will look</span>
             <span style={S.flatStyleTag}>{styleLabelOf(style)}</span>
           </div>
-          <div style={S.flatStage}>
+          <div style={S.flatStageMini}>
             <SkirtFlat style={style} d={d} view="front" />
             <SkirtFlat style={style} d={d} view="back" />
           </div>
+          <p style={S.fabricNoteMini}>
+            Drafted for non-stretch (woven) fabric. Not for knits or stretch fabric.
+          </p>
 
-          <div style={{ ...S.previewHead, marginTop: 20 }}>
+          <div style={{ ...S.previewHead, marginTop: 18 }}>
             <span style={S.previewTitle}>Cutting layout — both panels</span>
             <label style={S.saToggle}>
               <input type="checkbox" checked={showSA} onChange={(e) => setShowSA(e.target.checked)} />
@@ -494,7 +604,7 @@ export default function FitPattrn() {
                 <button style={S.ghostBtn} onClick={() => handleGenerate("trial")}>
                   Try one free (watermarked)
                 </button>
-                <p style={S.payNote}>Payment step is stubbed — wire PayMongo / PayPal here.</p>
+                <p style={S.payNote}>Secure payment by PayMongo — cards, GCash, Maya, GrabPay & more.</p>
               </div>
             )}
           </div>
@@ -592,7 +702,12 @@ function drawPanel(d, kind, ox, scale, PAD, showSA) {
     </g>
   );
 
-  const notch = (nx, ny, key) => <rect key={key} x={nx - 1.4} y={ny - 5} width="2.8" height="6" fill={CHAR} />;
+  const notch = (nx, ny, key, label) => (
+    <g key={key}>
+      <rect x={nx - 1.4} y={ny - 5} width="2.8" height="6" fill={CHAR} />
+      {label && <text x={nx + (isBack ? 5 : -5)} y={ny - 1} fontSize="7" fontWeight="600" fill={CHAR} textAnchor={isBack ? "start" : "end"}>{label}</text>}
+    </g>
+  );
   const dart = (cInch, opening, depth, key) => {
     const cx = x(cInch);
     const half = (opening / 2) * scale;
@@ -613,7 +728,7 @@ function drawPanel(d, kind, ox, scale, PAD, showSA) {
     parts.push(
       <line key="zip" x1={straightX} y1={y(0)} x2={straightX} y2={y(7)} stroke={ORANGE} strokeWidth="3" />
     );
-    parts.push(notch(straightX, y(7), "zn1"));
+    parts.push(notch(straightX, y(7), "zn1", "zipper end"));
     parts.push(notch(straightX, y(7.5), "zn2"));
     if (d.pleat) {
       const pX = x(d.pleat.wide);
@@ -634,8 +749,9 @@ function drawPanel(d, kind, ox, scale, PAD, showSA) {
     parts.push(dart(d2, d.frontDart.opening, d.frontDart.depth, "fd2"));
   }
 
-  parts.push(notch(sideX, hipY, "hipnS"));
-  parts.push(notch(straightX, hipY, "hipnC"));
+  parts.push(notch(sideX, hipY, "hipnS", "side"));
+  parts.push(notch(straightX, hipY, "hipnC", "hip"));
+  parts.push(notch(hemSideX, sideHemY, "hemnS", "side"));
 
   parts.push(
     <text key="lblTopS" x={straightX} y={PAD - 10} fontSize="9.5" fill={INK} textAnchor="middle" fontWeight="700">
@@ -657,23 +773,25 @@ function drawPanel(d, kind, ox, scale, PAD, showSA) {
 // Technical flat sketch of the finished skirt, reshaped per style.
 function SkirtFlat({ style, d, view }) {
   const isBack = view === "back";
-  // Proportional shape: waist width, hip width, hem width (relative units)
-  const waistW = 60;
-  const hipW = 78;
-  // hem flare/taper per style (visual proportion)
-  const hemByStyle = {
-    straight: 78,
-    pencil: 66,
-    semi: 104,
-    medium: 120,
-    full: 150,
-  };
-  const hemW = hemByStyle[style] || 78;
+  // Widths scale with the actual waist/hip. Reference: 28" waist -> 60px, 37.5" hip -> 78px.
+  const pxPerInW = 60 / 28;
+  const waistW = Math.max((d.waist || 28) * pxPerInW, 24);
+  const hipW = Math.max((d.hip || 37.5) * (78 / 37.5), 30);
+  // hem = hip width adjusted by style flare/taper (in inches, then to px)
+  const hemFlareIn = { straight: 0, pencil: -3, semi: 6, medium: 9, full: 13 };
+  const hemW = Math.max(hipW + (hemFlareIn[style] || 0) * (78 / 37.5), 20);
   const cx = 110;
   const topY = 30;
   const hipY = 70;
-  const hemY = 235;
+  // Scale the hem position by actual skirt length. Reference: 22" -> hemY 235.
+  // Waist-to-hip stays fixed (hip is ~8.5" down); only hip-to-hem scales.
+  const lenIn = Math.max(d.skirtLength || 22, 4);
+  const hipToHemIn = Math.max(lenIn - 8.5, 1);      // inches below hip
+  const pxPerIn = (235 - hipY) / (22 - 8.5);        // calibrate so 22" matches old layout
+  const hemY = hipY + hipToHemIn * pxPerIn;
   const hemDrop = hemW > hipW ? Math.min((hemW - hipW) * 0.12, 16) : 0;
+  // Zipper length: real 7" zipper, scaled the same way as the skirt length (vertical px/in).
+  const zipLenPx = 7 * pxPerIn;
 
   const wL = cx - waistW / 2, wR = cx + waistW / 2;
   const hL = cx - hipW / 2, hR = cx + hipW / 2;
@@ -690,7 +808,7 @@ function SkirtFlat({ style, d, view }) {
 
   return (
     <div style={S.flatBox}>
-      <svg viewBox="0 0 220 285" style={{ width: "100%", height: "auto" }}>
+      <svg viewBox={`0 0 220 ${Math.round(hemY + hemDrop + 28)}`} style={{ width: "100%", height: "auto" }}>
         {/* waistband */}
         <rect x={wL} y={topY - 12} width={waistW} height={12} rx={2}
           fill="none" stroke={BLUE} strokeWidth="1.5" />
@@ -699,11 +817,12 @@ function SkirtFlat({ style, d, view }) {
         {/* darts (front = 2 per side hint, back = 1) */}
         {isBack ? (
           <>
-            <line x1={cx - 14} y1={topY} x2={cx - 14} y2={topY + 34} stroke={CHAR} strokeWidth="0.8" />
-            <line x1={cx + 14} y1={topY} x2={cx + 14} y2={topY + 34} stroke={CHAR} strokeWidth="0.8" />
-            {/* CB zipper */}
-            <line x1={cx} y1={topY} x2={cx} y2={topY + 48} stroke={ORANGE} strokeWidth="2" />
-            <text x={cx + 4} y={topY + 30} fontSize="7" fill={ORANGE}>zip</text>
+            <line x1={cx - waistW * 0.23} y1={topY} x2={cx - waistW * 0.23} y2={topY + 34} stroke={CHAR} strokeWidth="0.8" />
+            <line x1={cx + waistW * 0.23} y1={topY} x2={cx + waistW * 0.23} y2={topY + 34} stroke={CHAR} strokeWidth="0.8" />
+            {/* CB zipper — drawn at true 7" length, scaled to the sketch */}
+            <line x1={cx} y1={topY} x2={cx} y2={topY + zipLenPx} stroke={ORANGE} strokeWidth="2" />
+            <line x1={cx - 2.5} y1={topY + zipLenPx} x2={cx + 2.5} y2={topY + zipLenPx} stroke={ORANGE} strokeWidth="1.5" />
+            <text x={cx + 5} y={topY + zipLenPx / 2} fontSize="7" fill={ORANGE}>zipper 7"</text>
             {/* kick pleat hint when long */}
             {d.pleat && (
               <line x1={cx} y1={hemY - 40} x2={cx} y2={hemY + hemDrop} stroke={CHAR} strokeWidth="0.8" strokeDasharray="3 2" />
@@ -711,10 +830,10 @@ function SkirtFlat({ style, d, view }) {
           </>
         ) : (
           <>
-            <line x1={cx - 20} y1={topY} x2={cx - 20} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
-            <line x1={cx - 8} y1={topY} x2={cx - 8} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
-            <line x1={cx + 8} y1={topY} x2={cx + 8} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
-            <line x1={cx + 20} y1={topY} x2={cx + 20} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
+            <line x1={cx - waistW * 0.33} y1={topY} x2={cx - waistW * 0.33} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
+            <line x1={cx - waistW * 0.13} y1={topY} x2={cx - waistW * 0.13} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
+            <line x1={cx + waistW * 0.13} y1={topY} x2={cx + waistW * 0.13} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
+            <line x1={cx + waistW * 0.33} y1={topY} x2={cx + waistW * 0.33} y2={topY + 26} stroke={CHAR} strokeWidth="0.8" />
             {/* CF fold line */}
             <line x1={cx} y1={topY} x2={cx} y2={hemY + hemDrop} stroke={CHAR} strokeWidth="0.5" strokeDasharray="2 3" opacity="0.5" />
           </>
@@ -795,9 +914,14 @@ const S = {
   saToggle: { display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: CHAR, cursor: "pointer" },
   previewStage: { background: PAPER, border: "1px solid #E8E4DD", borderRadius: 10, overflow: "hidden", padding: 4 },
   flatStage: { display: "flex", gap: 14, justifyContent: "center", background: "#FBFAF8", border: "1px solid #E8E4DD", borderRadius: 10, padding: "14px 10px" },
-  flatBox: { flex: "1 1 0", maxWidth: 150, display: "flex", flexDirection: "column", alignItems: "center", gap: 4 },
+  flatStageMini: { display: "flex", gap: 10, justifyContent: "center", background: "#FBFAF8", border: "1px solid #E8E4DD", borderRadius: 8, padding: "8px 10px" },
+  flatHeadRow: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 },
+  flatMiniTitle: { fontSize: 12, fontWeight: 700, color: INK },
+  fabricNoteMini: { fontSize: 10.5, color: "#8B8780", lineHeight: 1.4, margin: "5px 0 0", textAlign: "center", fontStyle: "italic" },
+  flatBox: { flex: "1 1 0", maxWidth: 92, display: "flex", flexDirection: "column", alignItems: "center", gap: 3 },
   flatLabel: { fontSize: 11, color: "#8B8780", fontWeight: 600 },
   flatStyleTag: { fontSize: 12, color: BLUE, fontWeight: 700 },
+  fabricNote: { fontSize: 12, color: "#6B6760", lineHeight: 1.5, margin: "8px 0 0", textAlign: "center", fontStyle: "italic" },
   genBlock: { marginTop: 16 },
   trialBox: { display: "flex", flexDirection: "column", gap: 10 },
   paidBox: { display: "flex", flexDirection: "column", gap: 6, textAlign: "center" },
