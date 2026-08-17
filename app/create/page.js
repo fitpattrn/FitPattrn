@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { BLUE, ORANGE, CHAR, PAPER, INK, FONT } from "@/lib/theme";
 import { GARMENTS, SKIRT_FIELDS, BODICE_FIELDS, BODICE_FITS, BUST_SHAPING_STYLES, NECKLINE_STYLES, SLEEVE_STYLES } from "@/lib/measurements";
+import { PRICE_DISPLAY } from "@/lib/pricing";
 
 // ── FitPattrn — client UI only ───────────────────────────────────────────────
 // The drafting engine (draftSkirt/draftBodice, panel geometry, the PDF
@@ -48,9 +49,12 @@ function sketchData(garment, m, necklineStyle, sleeveType, fit, dartStyle) {
 }
 
 // ── server calls ─────────────────────────────────────────────────────────────
-// order takes { garment, m, style, necklineStyle, sleeveType, fit, dartStyle }
-// — an options object rather than positional args, since that's now six
-// similar-looking string fields and positional order was getting risky.
+// order takes { garment, m, style, necklineStyle, sleeveType, fit, dartStyle,
+// paymentSessionId } — an options object rather than positional args, since
+// that's a lot of similar-looking string fields and positional order was
+// getting risky. paymentSessionId is only set once a "paid" order returns
+// from PayMongo (see handleGenerate) — the server verifies it before
+// releasing a "final" PDF, so it's harmless to send undefined otherwise.
 async function fetchPreview(order, maxPreview = 3) {
   const { garment, m: measurements, style, necklineStyle, sleeveType, fit, dartStyle } = order;
   const res = await fetch("/api/generate-pattern", {
@@ -63,13 +67,16 @@ async function fetchPreview(order, maxPreview = 3) {
 }
 
 async function downloadFromServer(order, mode) {
-  const { garment, m: measurements, style, necklineStyle, sleeveType, fit, dartStyle } = order;
+  const { garment, m: measurements, style, necklineStyle, sleeveType, fit, dartStyle, paymentSessionId } = order;
   const res = await fetch("/api/generate-pattern", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode, garment, measurements, style, necklineStyle, sleeveType, fit, dartStyle }),
+    body: JSON.stringify({ mode, garment, measurements, style, necklineStyle, sleeveType, fit, dartStyle, paymentSessionId }),
   });
-  if (!res.ok) throw new Error(`${mode} failed`);
+  if (!res.ok) {
+    if (res.status === 402) throw new Error("payment not verified");
+    throw new Error(`${mode} failed`);
+  }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -329,16 +336,19 @@ export default function CreatePattern() {
     if (tier === "paid") {
       setPaying(true);
       try {
-        if (typeof window !== "undefined") {
-          window.sessionStorage.setItem("fitpattrn_order", JSON.stringify(currentOrder()));
-        }
         const res = await fetch("/api/create-payment", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ productName: `FitPattrn — ${styleDesc} ${garment} pattern` }),
         });
         const data = await res.json();
-        if (data.checkoutUrl) {
+        if (data.checkoutUrl && data.sessionId) {
+          // Save the order together with the PayMongo session id *before*
+          // redirecting — the server verifies this id against PayMongo on
+          // return, so without it the download would 402.
+          if (typeof window !== "undefined") {
+            window.sessionStorage.setItem("fitpattrn_order", JSON.stringify({ ...currentOrder(), paymentSessionId: data.sessionId }));
+          }
           window.location.href = data.checkoutUrl; // PayMongo secure page
           return;
         }
@@ -364,12 +374,15 @@ export default function CreatePattern() {
   // On return from PayMongo with ?paid=1, garment/m/style/generated were
   // already hydrated from sessionStorage by the lazy initial state above;
   // this effect only performs the actual side effects (fetching the clean
-  // PDF and cleaning up the URL), so it needs no setState of its own.
+  // PDF and cleaning up the URL), so it needs no setState of its own. Reads
+  // straight from sessionStorage (via readPaidOrder) rather than currentOrder()
+  // — currentOrder() only reflects component state, which never carries
+  // paymentSessionId, and that's required for the server to verify payment.
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     if (params.get("paid") === "1") {
-      downloadFromServer(currentOrder(), "final").catch(() => {
+      downloadFromServer(readPaidOrder() || currentOrder(), "final").catch(() => {
         alert("Payment received, but the download didn't start. Use the download button below.");
       });
       window.history.replaceState({}, "", window.location.pathname);
@@ -574,7 +587,7 @@ export default function CreatePattern() {
                   {previewing ? "Building preview…" : preview ? "Refresh preview" : "Preview pattern"}
                 </button>
                 <button style={S.primaryBtn} disabled={paying} onClick={() => handleGenerate("paid")}>
-                  {paying ? "Processing payment…" : "Generate pattern — ₱249"}
+                  {paying ? "Processing payment…" : `Generate pattern — ${PRICE_DISPLAY}`}
                 </button>
                 <button style={S.ghostBtn} disabled={downloading} onClick={() => handleGenerate("trial")}>
                   {downloading ? "Building…" : "Try one free (watermarked)"}

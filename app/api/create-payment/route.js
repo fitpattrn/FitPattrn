@@ -6,12 +6,13 @@
 // Vercel dashboard (Settings → Environment Variables → PAYMONGO_SECRET_KEY).
 // Never paste the secret key directly into this file.
 
+import { PRICE_CENTAVOS } from "@/lib/pricing";
+
 export async function POST(request) {
   try {
     const body = await request.json().catch(() => ({}));
 
-    // Price in centavos. ₱249.00 = 24900. Change here if your price changes.
-    const amount = 24900;
+    const amount = PRICE_CENTAVOS;
     const productName = body.productName || "FitPattrn — Made-to-measure skirt pattern";
 
     const secret = process.env.PAYMONGO_SECRET_KEY;
@@ -49,8 +50,8 @@ export async function POST(request) {
             "qrph",
             "dob",
           ],
-          success_url: `${origin}/?paid=1`,
-          cancel_url: `${origin}/?paid=0`,
+          success_url: `${origin}/create?paid=1`,
+          cancel_url: `${origin}/create?paid=0`,
           send_email_receipt: true,
           show_line_items: true,
           description: "FitPattrn skirt pattern (digital download)",
@@ -76,9 +77,13 @@ export async function POST(request) {
       return Response.json({ error: msg }, { status: res.status });
     }
 
-    // The hosted checkout page URL to send the customer to.
+    // The hosted checkout page URL to send the customer to, plus the session
+    // id — the client hangs onto this and sends it back on return so
+    // /api/generate-pattern can verify the payment actually went through
+    // before releasing the clean (unwatermarked) PDF.
     const checkoutUrl = data?.data?.attributes?.checkout_url;
-    return Response.json({ checkoutUrl });
+    const sessionId = data?.data?.id;
+    return Response.json({ checkoutUrl, sessionId });
   } catch (e) {
     return Response.json(
       { error: "Unexpected error starting payment." },

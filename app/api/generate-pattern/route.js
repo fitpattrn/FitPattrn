@@ -5,18 +5,44 @@
 // PDF (and watermarked preview images). The formulas never ship to the client,
 // so they can't be read via view-source / dev tools.
 //
-// POST body: { mode: "preview" | "final", measurements: {...}, style, maxPreview }
+// POST body: { mode: "preview" | "final", measurements: {...}, style, maxPreview, paymentSessionId }
 //   preview -> returns { images: [dataURL...], total }  (watermarked)
-//   final   -> returns the PDF as application/pdf (clean, no watermark)
-//
-// IMPORTANT: gate the "final" branch behind a verified payment before launch
-// (see the note in POST). Right now it trusts the client; that's fine for local
-// testing but must be locked down before real money flows.
+//   final   -> returns the PDF as application/pdf (clean, no watermark) — only
+//              after paymentSessionId is verified as paid against PayMongo's
+//              API (see verifyPaymentSession below). No local database is
+//              involved: verification is a live check against PayMongo on
+//              every "final" request, so a session that's actually paid can
+//              be re-downloaded (matches the UI's "redownload" button) but an
+//              unpaid or fabricated session id is rejected every time.
 
 import { jsPDF } from "jspdf";
 import { draftBodice } from "@/lib/bodice-engine";
 import { bodicePanelSegments, sleevePanelSegments, princessFrontPanels } from "@/lib/bodice-panels";
 import { BODICE_FITS, BUST_SHAPING_STYLES, NECKLINE_STYLES, SLEEVE_STYLES } from "@/lib/measurements";
+import { PRICE_CENTAVOS } from "@/lib/pricing";
+
+// ── payment verification ─────────────────────────────────────────────────────
+// Confirms the given PayMongo Checkout Session actually has a paid payment
+// attached, for the exact amount FitPattrn charges. Fails closed: any
+// missing key, network error, unexpected response shape, or mismatch returns
+// false rather than throwing — the caller treats that as "not paid".
+async function verifyPaymentSession(sessionId) {
+  if (!sessionId || typeof sessionId !== "string") return false;
+  const secret = process.env.PAYMONGO_SECRET_KEY;
+  if (!secret) return false;
+  try {
+    const res = await fetch(`https://api.paymongo.com/v1/checkout_sessions/${encodeURIComponent(sessionId)}`, {
+      headers: { Authorization: "Basic " + Buffer.from(secret + ":").toString("base64") },
+    });
+    if (!res.ok) return false;
+    const json = await res.json();
+    const payments = json?.data?.attributes?.payments;
+    if (!Array.isArray(payments)) return false;
+    return payments.some((p) => p?.attributes?.status === "paid" && p?.attributes?.amount === PRICE_CENTAVOS);
+  } catch (e) {
+    return false;
+  }
+}
 
 const BODICE_FIT_LABELS = Object.fromEntries(BODICE_FITS.map((f) => [f.id, f.label]));
 const DART_STYLE_LABELS = Object.fromEntries(BUST_SHAPING_STYLES.map((b) => [b.id, b.label]));
@@ -443,7 +469,7 @@ export async function POST(request) {
     });
   }
 
-  const { mode, measurements, style, maxPreview, necklineStyle, sleeveType, fit, dartStyle } = body || {};
+  const { mode, measurements, style, maxPreview, necklineStyle, sleeveType, fit, dartStyle, paymentSessionId } = body || {};
   const garment = body?.garment === "bodice" ? "bodice" : "skirt";
   const d = buildDraft(measurements, style, garment, necklineStyle, sleeveType, fit, dartStyle);
 
@@ -454,18 +480,25 @@ export async function POST(request) {
     });
   }
 
-  if (mode === "final") {
-    // ⚠️ BEFORE LAUNCH: verify the PayMongo payment here before generating the
-    // clean PDF (e.g. check a paid session token / webhook record). As written,
-    // this trusts the caller — fine for local testing, NOT for production.
+  if (mode === "final" || mode === "trial") {
+    // "trial" is the free watermarked download — full pattern, no payment
+    // needed. "final" is the paid clean copy and must be verified.
+    if (mode === "final") {
+      const paid = await verifyPaymentSession(paymentSessionId);
+      if (!paid) {
+        return new Response(JSON.stringify({ error: "Payment not verified. Please complete checkout before downloading." }), {
+          status: 402, headers: { "Content-Type": "application/json" },
+        });
+      }
+    }
     const dd = { ...d, styleLabel: styleLabelOf(d.style) };
-    const doc = buildPatternPDF(dd, false, garment);
+    const doc = buildPatternPDF(dd, mode === "trial", garment);
     const arraybuffer = doc.output("arraybuffer");
     return new Response(Buffer.from(arraybuffer), {
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="fitpattrn-${garment}.pdf"`,
+        "Content-Disposition": `attachment; filename="fitpattrn-${garment}${mode === "trial" ? "-TRIAL" : ""}.pdf"`,
       },
     });
   }

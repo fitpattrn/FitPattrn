@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { BLUE, ORANGE, CHAR, PAPER, INK, FONT } from "@/lib/theme";
+import { PRICE_DISPLAY } from "@/lib/pricing";
 
 const STEPS = [
   { n: "1", title: "Measure yourself", body: "Grab a soft tape. We walk you through every measurement with a \"how to measure\" guide for each one." },
@@ -27,7 +28,7 @@ export default function Home() {
           <Link href="/create" style={S.primaryBtn}>Start your pattern</Link>
           <Link href="/size-guide" style={S.ghostBtn}>See what you’ll need to measure</Link>
         </div>
-        <p style={S.heroNote}>₱249 per pattern · instant download · print at home on A4</p>
+        <p style={S.heroNote}>{PRICE_DISPLAY} per pattern · instant download · print at home on A4</p>
       </section>
 
       <section style={S.section}>
