@@ -71,7 +71,7 @@ const S = {
   body: { fontSize: 14.5, lineHeight: 1.6, color: "#6B6760", margin: 0 },
   tabs: { display: "flex", gap: 8, maxWidth: 1100, margin: "24px auto 8px", padding: "0 28px" },
   tab: { border: "1px solid #D9D5CE", background: "#fff", color: CHAR, borderRadius: 999, padding: "8px 16px", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: FONT },
-  tabOn: { background: BLUE, color: "#fff", borderColor: BLUE },
+  tabOn: { background: BLUE, color: "#fff", border: `1px solid ${BLUE}` },
   group: { maxWidth: 1100, margin: "0 auto", padding: "16px 28px 0" },
   groupTitle: { fontSize: 13, fontWeight: 700, color: CHAR, opacity: 0.8, margin: "0 0 10px" },
   grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 14, marginBottom: 8 },

@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from "react";
 import { BLUE, ORANGE, CHAR, PAPER, INK, FONT } from "@/lib/theme";
-import { GARMENTS, SKIRT_FIELDS, BODICE_FIELDS } from "@/lib/measurements";
+import { GARMENTS, SKIRT_FIELDS, BODICE_FIELDS, NECKLINE_STYLES, SLEEVE_STYLES } from "@/lib/measurements";
 
 // ── FitPattrn — client UI only ───────────────────────────────────────────────
 // The drafting engine (draftSkirt/draftBodice, panel geometry, the PDF
@@ -19,8 +19,6 @@ const SKIRT_STYLES = [
   { id: "medium", label: "Medium A-line" },
   { id: "full", label: "Full A-line" },
 ];
-const BODICE_STYLES = [{ id: "fitted", label: "Fitted block" }];
-
 const STYLE_LABELS = {
   straight: "Straight", pencil: "Pencil", semi: "Semi A-line",
   medium: "Medium A-line", full: "Full A-line", fitted: "Fitted block",
@@ -31,12 +29,13 @@ function styleLabelOf(id) { return STYLE_LABELS[id] || "Straight"; }
 // just the raw measurements the customer typed plus trivial proportions.
 // No panel geometry, no darts, no seam allowances — nothing that reveals
 // the real pattern.
-function sketchData(garment, m) {
+function sketchData(garment, m, necklineStyle, sleeveType) {
   const n = (v) => Number(v) || 0;
   if (garment === "bodice") {
     return {
       bust: n(m.bust), waist: n(m.waist), hips: n(m.hips),
-      neckline: n(m.neckline),
+      neckline: n(m.neckline), upperArm: n(m.upperArm),
+      necklineStyle, sleeveType,
     };
   }
   const skirtLength = n(m.skirtLength);
@@ -49,21 +48,21 @@ function sketchData(garment, m) {
 }
 
 // ── server calls ─────────────────────────────────────────────────────────────
-async function fetchPreview(garment, measurements, style, maxPreview = 3) {
+async function fetchPreview(garment, measurements, style, necklineStyle, sleeveType, maxPreview = 3) {
   const res = await fetch("/api/generate-pattern", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode: "preview", garment, measurements, style, maxPreview }),
+    body: JSON.stringify({ mode: "preview", garment, measurements, style, necklineStyle, sleeveType, maxPreview }),
   });
   if (!res.ok) throw new Error("preview failed");
   return res.json(); // { images, total }
 }
 
-async function downloadFromServer(garment, measurements, style, mode) {
+async function downloadFromServer(garment, measurements, style, necklineStyle, sleeveType, mode) {
   const res = await fetch("/api/generate-pattern", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode, garment, measurements, style }),
+    body: JSON.stringify({ mode, garment, measurements, style, necklineStyle, sleeveType }),
   });
   if (!res.ok) throw new Error(`${mode} failed`);
   const blob = await res.blob();
@@ -142,13 +141,28 @@ function SkirtFlat({ style, d, view }) {
 }
 
 // ── stylized flat sketch: bodice (safe — no real drafting math) ──────────────
+const SLEEVE_LEN_PX = { sleeveless: 0, short: 16, elbow: 38, long: 62 };
+
+function sleeveShapePath(shoulderX, shoulderY, dir, sleeveLen) {
+  const capY = shoulderY - 3;
+  const outX = shoulderX + dir * (10 + sleeveLen * 0.15);
+  const hemOutX = shoulderX + dir * (7 + sleeveLen * 0.25);
+  const hemInX = shoulderX + dir * 3;
+  const hemY = shoulderY + sleeveLen;
+  const underarmY = shoulderY + 8;
+  return `M ${shoulderX} ${capY} L ${outX} ${shoulderY + 4} L ${hemOutX} ${hemY} L ${hemInX} ${hemY} L ${shoulderX} ${underarmY} Z`;
+}
+
 function BodiceFlat({ d, view }) {
   const isBack = view === "back";
+  const necklineStyle = d.necklineStyle || "crew";
+  const isV = necklineStyle === "v" && !isBack;
   const pxPerIn = 60 / 35;
   const bustW = Math.max((d.bust || 35.5) * pxPerIn, 30);
   const waistW = Math.max((d.waist || 28) * pxPerIn, 22);
   const shoulderW = bustW * 0.62;
-  const neckW = Math.max((d.neckline || 14.5) * 0.55, 10);
+  const neckWMul = necklineStyle === "boat" ? 1.5 : necklineStyle === "scoop" ? 1.1 : 1;
+  const neckW = Math.max((d.neckline || 14.5) * 0.55 * neckWMul, 10);
   const cx = 110;
   const neckY = 24;
   const shoulderY = 40;
@@ -160,6 +174,11 @@ function BodiceFlat({ d, view }) {
   const bL = cx - bustW / 2, bR = cx + bustW / 2;
   const wL = cx - waistW / 2, wR = cx + waistW / 2;
 
+  const dip = necklineStyle === "scoop" && !isBack ? 34 : necklineStyle === "boat" ? 6 : isBack ? 6 : 14;
+  const neckClose = isV
+    ? `L ${cx} ${neckY + 42} L ${nL} ${neckY}`
+    : `Q ${cx} ${neckY + dip} ${nL} ${neckY}`;
+
   const outline = `M ${nL} ${neckY}
     L ${shL} ${shoulderY}
     Q ${bL - 6} ${(shoulderY + bustY) / 2} ${bL} ${bustY}
@@ -168,11 +187,19 @@ function BodiceFlat({ d, view }) {
     Q ${bR - 2} ${(bustY + waistY) / 2} ${bR} ${bustY}
     Q ${bR + 6} ${(shoulderY + bustY) / 2} ${shR} ${shoulderY}
     L ${nR} ${neckY}
-    Q ${cx} ${neckY + (isBack ? 6 : 14)} ${nL} ${neckY} Z`;
+    ${neckClose} Z`;
+
+  const sleeveLen = SLEEVE_LEN_PX[d.sleeveType] || 0;
 
   return (
     <div style={S.flatBox}>
       <svg viewBox={`0 0 220 ${waistY + 20}`} style={{ width: "100%", height: "auto" }}>
+        {sleeveLen > 0 && (
+          <>
+            <path d={sleeveShapePath(shL, shoulderY, -1, sleeveLen)} fill="rgba(31,111,168,0.05)" stroke={BLUE} strokeWidth="1.4" />
+            <path d={sleeveShapePath(shR, shoulderY, 1, sleeveLen)} fill="rgba(31,111,168,0.05)" stroke={BLUE} strokeWidth="1.4" />
+          </>
+        )}
         <path d={outline} fill="rgba(31,111,168,0.05)" stroke={BLUE} strokeWidth="1.6" />
         {isBack ? (
           <>
@@ -221,6 +248,8 @@ export default function CreatePattern() {
     if (saved?.style) return saved.style;
     return saved?.garment === "bodice" ? "fitted" : "straight";
   });
+  const [necklineStyle, setNecklineStyle] = useState(() => readPaidOrder()?.necklineStyle || "crew");
+  const [sleeveType, setSleeveType] = useState(() => readPaidOrder()?.sleeveType || "sleeveless");
   const [preview, setPreview] = useState(null);
   const [previewing, setPreviewing] = useState(false);
   const [generated, setGenerated] = useState(() => (readPaidOrder() ? "paid" : null));
@@ -230,8 +259,8 @@ export default function CreatePattern() {
   const set = (id, v) => setM((p) => ({ ...p, [id]: v === "" ? "" : Number(v) }));
 
   const FIELDS = garment === "bodice" ? BODICE_FIELDS : SKIRT_FIELDS;
-  const STYLE_OPTIONS = garment === "bodice" ? BODICE_STYLES : SKIRT_STYLES;
   const groups = garment === "bodice" ? [...new Set(BODICE_FIELDS.map((f) => f.group))] : null;
+  const showSleeveMeasurements = garment === "bodice" && sleeveType !== "sleeveless";
 
   const switchGarment = (g) => {
     setGarment(g);
@@ -242,12 +271,12 @@ export default function CreatePattern() {
   };
 
   // sketch-only derived data for the flat preview (no real drafting math)
-  const d = useMemo(() => sketchData(garment, m), [garment, m]);
+  const d = useMemo(() => sketchData(garment, m, necklineStyle, sleeveType), [garment, m, necklineStyle, sleeveType]);
 
   const showPreview = async () => {
     setPreviewing(true);
     try {
-      const { images, total } = await fetchPreview(garment, m, style, 3);
+      const { images, total } = await fetchPreview(garment, m, style, necklineStyle, sleeveType, 3);
       setPreview({ imgs: images, total });
     } catch (e) {
       setPreview({ imgs: [], total: 0 });
@@ -256,16 +285,19 @@ export default function CreatePattern() {
   };
 
   const handleGenerate = async (tier) => {
+    const styleDesc = garment === "bodice"
+      ? `${NECKLINE_STYLES.find((n) => n.id === necklineStyle)?.label || "Crew neck"}, ${SLEEVE_STYLES.find((s) => s.id === sleeveType)?.label || "Sleeveless"}`
+      : styleLabelOf(style);
     if (tier === "paid") {
       setPaying(true);
       try {
         if (typeof window !== "undefined") {
-          window.sessionStorage.setItem("fitpattrn_order", JSON.stringify({ garment, m, style }));
+          window.sessionStorage.setItem("fitpattrn_order", JSON.stringify({ garment, m, style, necklineStyle, sleeveType }));
         }
         const res = await fetch("/api/create-payment", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ productName: `FitPattrn — ${styleLabelOf(style)} ${garment} pattern` }),
+          body: JSON.stringify({ productName: `FitPattrn — ${styleDesc} ${garment} pattern` }),
         });
         const data = await res.json();
         if (data.checkoutUrl) {
@@ -282,7 +314,7 @@ export default function CreatePattern() {
       // free trial — watermarked PDF from the server
       setDownloading(true);
       try {
-        await downloadFromServer(garment, m, style, "trial");
+        await downloadFromServer(garment, m, style, necklineStyle, sleeveType, "trial");
         setGenerated("trial");
       } catch (e) {
         alert("Could not build the trial pattern. Please try again.");
@@ -299,7 +331,7 @@ export default function CreatePattern() {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     if (params.get("paid") === "1") {
-      downloadFromServer(garment, m, style, "final").catch(() => {
+      downloadFromServer(garment, m, style, necklineStyle, sleeveType, "final").catch(() => {
         alert("Payment received, but the download didn't start. Use the download button below.");
       });
       window.history.replaceState({}, "", window.location.pathname);
@@ -314,7 +346,14 @@ export default function CreatePattern() {
     })();
     setDownloading(true);
     try {
-      await downloadFromServer(saved ? saved.garment : garment, saved ? saved.m : m, saved ? saved.style : style, "final");
+      await downloadFromServer(
+        saved ? saved.garment : garment,
+        saved ? saved.m : m,
+        saved ? saved.style : style,
+        saved ? saved.necklineStyle : necklineStyle,
+        saved ? saved.sleeveType : sleeveType,
+        "final"
+      );
     } catch (e) {
       alert("Could not build the pattern. Please try again.");
     }
@@ -347,16 +386,18 @@ export default function CreatePattern() {
           </p>
 
           {groups ? (
-            groups.map((g) => (
-              <div key={g} style={S.fieldGroup}>
-                <p style={S.fieldGroupTitle}>{g}</p>
-                <div style={S.fields}>
-                  {FIELDS.filter((f) => f.group === g).map((f) => (
-                    <FieldInput key={f.id} f={f} m={m} set={set} openHow={openHow} setOpenHow={setOpenHow} />
-                  ))}
+            groups
+              .filter((g) => g !== "Sleeve" || showSleeveMeasurements)
+              .map((g) => (
+                <div key={g} style={S.fieldGroup}>
+                  <p style={S.fieldGroupTitle}>{g}</p>
+                  <div style={S.fields}>
+                    {FIELDS.filter((f) => f.group === g).map((f) => (
+                      <FieldInput key={f.id} f={f} m={m} set={set} openHow={openHow} setOpenHow={setOpenHow} />
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))
+              ))
           ) : (
             <div style={S.fields}>
               {FIELDS.map((f) => (
@@ -365,23 +406,57 @@ export default function CreatePattern() {
             </div>
           )}
 
-          <p style={{ ...S.eyebrow, marginTop: 24 }}>{garment === "bodice" ? "Bodice style" : "Skirt style"}</p>
-          <div style={S.styleRow}>
-            {STYLE_OPTIONS.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => { setStyle(st.id); setGenerated(null); setPreview(null); }}
-                style={{ ...S.styleBtn, ...(style === st.id ? S.styleOn : {}) }}
-              >
-                {st.label}
-              </button>
-            ))}
-          </div>
+          {garment === "bodice" ? (
+            <>
+              <p style={{ ...S.eyebrow, marginTop: 24 }}>Neckline</p>
+              <div style={S.styleRow}>
+                {NECKLINE_STYLES.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => { setNecklineStyle(n.id); setGenerated(null); setPreview(null); }}
+                    style={{ ...S.styleBtn, ...(necklineStyle === n.id ? S.styleOn : {}) }}
+                  >
+                    {n.label}
+                  </button>
+                ))}
+              </div>
+
+              <p style={{ ...S.eyebrow, marginTop: 18 }}>Sleeve</p>
+              <div style={S.styleRow}>
+                {SLEEVE_STYLES.map((sv) => (
+                  <button
+                    key={sv.id}
+                    type="button"
+                    onClick={() => { setSleeveType(sv.id); setGenerated(null); setPreview(null); }}
+                    style={{ ...S.styleBtn, ...(sleeveType === sv.id ? S.styleOn : {}) }}
+                  >
+                    {sv.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <p style={{ ...S.eyebrow, marginTop: 24 }}>Skirt style</p>
+              <div style={S.styleRow}>
+                {SKIRT_STYLES.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => { setStyle(st.id); setGenerated(null); setPreview(null); }}
+                    style={{ ...S.styleBtn, ...(style === st.id ? S.styleOn : {}) }}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
 
           <p style={S.saNote}>
             {garment === "bodice"
-              ? "Seam allowances: neckline 1/4\", shoulder 1/2\", armhole 3/8\", side 1/2\", center back 3/4\", hem 1 1/4\". Waist darts shape the bust and back; Center Front and Center Back are cut on the straight grain."
+              ? `Seam allowances: neckline 1/4", shoulder 1/2", armhole 3/8", side 1/2", center back 3/4", hem 1 1/4"${showSleeveMeasurements ? " (sleeve cap 3/8\", hem 1 1/4\")" : ""}. Waist darts shape the bust and back; Center Front and Center Back are cut on the straight grain.`
               : "Seam allowances: waist 1/4\", side 1/2\", center back 3/4\", hem 1 1/4\". Center Back has the zipper and kick pleat; Center Front is cut on the fold."}
           </p>
         </section>
@@ -389,7 +464,11 @@ export default function CreatePattern() {
         <section style={S.previewCol}>
           <div style={S.flatHeadRow}>
             <span style={S.flatMiniTitle}>How it will look</span>
-            <span style={S.flatStyleTag}>{styleLabelOf(style)}</span>
+            <span style={S.flatStyleTag}>
+              {garment === "bodice"
+                ? `${NECKLINE_STYLES.find((n) => n.id === necklineStyle)?.label}, ${SLEEVE_STYLES.find((s) => s.id === sleeveType)?.label}`
+                : styleLabelOf(style)}
+            </span>
           </div>
           <div style={S.flatStageMini}>
             {garment === "bodice" ? (
@@ -487,7 +566,7 @@ const S = {
   h2: { fontSize: 22, fontWeight: 700, margin: "0 0 18px" },
   garmentRow: { display: "flex", gap: 10, marginBottom: 22, flexWrap: "wrap" },
   garmentBtn: { flex: "1 1 160px", textAlign: "left", border: "1px solid #D9D5CE", background: "#fff", borderRadius: 10, padding: "12px 14px", cursor: "pointer", fontFamily: FONT, display: "flex", flexDirection: "column", gap: 2 },
-  garmentOn: { borderColor: BLUE, boxShadow: `0 0 0 1px ${BLUE}` },
+  garmentOn: { border: `1px solid ${BLUE}`, boxShadow: `0 0 0 1px ${BLUE}` },
   garmentLabel: { fontWeight: 700, fontSize: 15, color: INK },
   garmentNote: { fontSize: 12, color: "#8B8780" },
   fieldGroup: { marginBottom: 14 },
@@ -498,7 +577,7 @@ const S = {
   fieldHint: { fontSize: 12, color: "#8B8780" },
   styleRow: { display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 4 },
   styleBtn: { border: "1px solid #D9D5CE", background: "transparent", color: CHAR, borderRadius: 999, padding: "8px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: FONT },
-  styleOn: { background: BLUE, color: "#fff", borderColor: BLUE },
+  styleOn: { background: BLUE, color: "#fff", border: `1px solid ${BLUE}` },
   measTip: { fontSize: 12.5, color: "#6B6760", lineHeight: 1.6, margin: "-8px 0 16px", background: "#F7F5F0", padding: "10px 12px", borderRadius: 8, border: "1px solid #ECE8E1" },
   howBtn: { alignSelf: "flex-start", marginTop: 6, background: "transparent", border: "none", color: BLUE, fontSize: 12, fontWeight: 600, cursor: "pointer", padding: 0, fontFamily: FONT, textDecoration: "underline" },
   howText: { fontSize: 12.5, color: "#5A5650", lineHeight: 1.6, marginTop: 6, background: "#F7F5F0", padding: "10px 12px", borderRadius: 8, border: "1px solid #ECE8E1" },

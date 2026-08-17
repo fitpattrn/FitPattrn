@@ -15,7 +15,11 @@
 
 import { jsPDF } from "jspdf";
 import { draftBodice } from "@/lib/bodice-engine";
-import { bodicePanelSegments } from "@/lib/bodice-panels";
+import { bodicePanelSegments, sleevePanelSegments } from "@/lib/bodice-panels";
+import { NECKLINE_STYLES, SLEEVE_STYLES } from "@/lib/measurements";
+
+const NECKLINE_LABELS = Object.fromEntries(NECKLINE_STYLES.map((n) => [n.id, n.label]));
+const SLEEVE_LABELS = Object.fromEntries(SLEEVE_STYLES.map((s) => [s.id, s.label]));
 
 // ── constants ────────────────────────────────────────────────────────────────
 const MM = 25.4;
@@ -222,9 +226,11 @@ function measurementSummary(d, garment) {
 }
 
 function drawCover(doc, d, watermark, garment) {
-  const garmentLabel = garment === "bodice" ? "Bodice" : "Skirt";
+  const title = garment === "bodice"
+    ? `${NECKLINE_LABELS[d.necklineStyle] || "Crew neck"}, ${SLEEVE_LABELS[d.sleeveType] || "Sleeveless"} Bodice`
+    : `${d.styleLabel || "Straight"} Skirt`;
   doc.setFontSize(20); doc.setTextColor(31, 111, 168); doc.text("FitPattrn", PMARGIN, 30);
-  doc.setFontSize(11); doc.setTextColor(60); doc.text(`${d.styleLabel || "Straight"} ${garmentLabel} — made to measure`, PMARGIN, 40);
+  doc.setFontSize(11); doc.setTextColor(60); doc.text(`${title} — made to measure`, PMARGIN, 40);
   doc.setFontSize(9); doc.setTextColor(90);
   doc.text(measurementSummary(d, garment), PMARGIN, 52);
   doc.setLineWidth(0.3); doc.setDrawColor(0); doc.rect(PMARGIN, 65, 50, 50);
@@ -238,6 +244,9 @@ function drawCover(doc, d, watermark, garment) {
   if (garment === "bodice") {
     doc.text("\u2022 'shoulder' and 'underarm' notches match Front to Back at the shoulder and armhole.", PMARGIN, 160);
     doc.text("\u2022 'dart' marks fold points at the waist. Match labels on Front and Back when sewing.", PMARGIN, 166);
+    if (d.sleeveType && d.sleeveType !== "sleeveless") {
+      doc.text("\u2022 On the sleeve: single notch = front armhole, double notch = back armhole.", PMARGIN, 172);
+    }
   } else {
     doc.text("\u2022 'hip' marks the hip line for alignment. 'zipper end' marks where the back zipper stops.", PMARGIN, 160);
     doc.text("\u2022 'dart' marks fold points at the waist. Match labels on Front and Back when sewing.", PMARGIN, 166);
@@ -282,7 +291,9 @@ function waistbandSegments(d) {
 // ── panel dispatch (skirt vs bodice) ─────────────────────────────────────────
 function getPanels(d, garment) {
   if (garment === "bodice") {
-    return [bodicePanelSegments(d, "back"), bodicePanelSegments(d, "front")];
+    const panels = [bodicePanelSegments(d, "back"), bodicePanelSegments(d, "front")];
+    if (d.sleeveType && d.sleeveType !== "sleeveless") panels.push(sleevePanelSegments(d));
+    return panels;
   }
   return [panelSegments(d, "back"), panelSegments(d, "front")];
 }
@@ -373,7 +384,7 @@ function buildPreviewImages(d, maxPages, garment) {
 }
 
 // ── input sanitation ─────────────────────────────────────────────────────────
-function buildDraft(measurements, style, garment) {
+function buildDraft(measurements, style, garment, necklineStyle, sleeveType) {
   const num = (v, fallback) => {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? n : fallback;
@@ -391,9 +402,13 @@ function buildDraft(measurements, style, garment) {
       frontChest: num(measurements?.frontChest, 13),
       backChest: num(measurements?.backChest, 14),
       neckline: num(measurements?.neckline, 14.5),
+      upperArm: num(measurements?.upperArm, 11),
     };
     const d = draftBodice(raw);
     d.style = "fitted";
+    d.necklineStyle = NECKLINE_LABELS[necklineStyle] ? necklineStyle : "crew";
+    d.sleeveType = SLEEVE_LABELS[sleeveType] ? sleeveType : "sleeveless";
+    d.upperArm = raw.upperArm;
     return d;
   }
   const d = draftSkirt({
@@ -417,9 +432,9 @@ export async function POST(request) {
     });
   }
 
-  const { mode, measurements, style, maxPreview } = body || {};
+  const { mode, measurements, style, maxPreview, necklineStyle, sleeveType } = body || {};
   const garment = body?.garment === "bodice" ? "bodice" : "skirt";
-  const d = buildDraft(measurements, style, garment);
+  const d = buildDraft(measurements, style, garment, necklineStyle, sleeveType);
 
   if (mode === "preview") {
     const { imgs, total } = buildPreviewImages(d, Math.min(Number(maxPreview) || 3, 6), garment);
