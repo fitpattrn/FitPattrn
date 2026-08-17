@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from "react";
 import { BLUE, ORANGE, CHAR, PAPER, INK, FONT } from "@/lib/theme";
-import { GARMENTS, SKIRT_FIELDS, BODICE_FIELDS, NECKLINE_STYLES, SLEEVE_STYLES } from "@/lib/measurements";
+import { GARMENTS, SKIRT_FIELDS, BODICE_FIELDS, BODICE_FITS, BUST_SHAPING_STYLES, NECKLINE_STYLES, SLEEVE_STYLES } from "@/lib/measurements";
 
 // ── FitPattrn — client UI only ───────────────────────────────────────────────
 // The drafting engine (draftSkirt/draftBodice, panel geometry, the PDF
@@ -21,7 +21,7 @@ const SKIRT_STYLES = [
 ];
 const STYLE_LABELS = {
   straight: "Straight", pencil: "Pencil", semi: "Semi A-line",
-  medium: "Medium A-line", full: "Full A-line", fitted: "Fitted block",
+  medium: "Medium A-line", full: "Full A-line",
 };
 function styleLabelOf(id) { return STYLE_LABELS[id] || "Straight"; }
 
@@ -29,13 +29,13 @@ function styleLabelOf(id) { return STYLE_LABELS[id] || "Straight"; }
 // just the raw measurements the customer typed plus trivial proportions.
 // No panel geometry, no darts, no seam allowances — nothing that reveals
 // the real pattern.
-function sketchData(garment, m, necklineStyle, sleeveType) {
+function sketchData(garment, m, necklineStyle, sleeveType, fit, dartStyle) {
   const n = (v) => Number(v) || 0;
   if (garment === "bodice") {
     return {
       bust: n(m.bust), waist: n(m.waist), hips: n(m.hips),
       neckline: n(m.neckline), upperArm: n(m.upperArm),
-      necklineStyle, sleeveType,
+      necklineStyle, sleeveType, fit, dartStyle,
     };
   }
   const skirtLength = n(m.skirtLength);
@@ -48,21 +48,26 @@ function sketchData(garment, m, necklineStyle, sleeveType) {
 }
 
 // ── server calls ─────────────────────────────────────────────────────────────
-async function fetchPreview(garment, measurements, style, necklineStyle, sleeveType, maxPreview = 3) {
+// order takes { garment, m, style, necklineStyle, sleeveType, fit, dartStyle }
+// — an options object rather than positional args, since that's now six
+// similar-looking string fields and positional order was getting risky.
+async function fetchPreview(order, maxPreview = 3) {
+  const { garment, m: measurements, style, necklineStyle, sleeveType, fit, dartStyle } = order;
   const res = await fetch("/api/generate-pattern", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode: "preview", garment, measurements, style, necklineStyle, sleeveType, maxPreview }),
+    body: JSON.stringify({ mode: "preview", garment, measurements, style, necklineStyle, sleeveType, fit, dartStyle, maxPreview }),
   });
   if (!res.ok) throw new Error("preview failed");
   return res.json(); // { images, total }
 }
 
-async function downloadFromServer(garment, measurements, style, necklineStyle, sleeveType, mode) {
+async function downloadFromServer(order, mode) {
+  const { garment, m: measurements, style, necklineStyle, sleeveType, fit, dartStyle } = order;
   const res = await fetch("/api/generate-pattern", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode, garment, measurements, style, necklineStyle, sleeveType }),
+    body: JSON.stringify({ mode, garment, measurements, style, necklineStyle, sleeveType, fit, dartStyle }),
   });
   if (!res.ok) throw new Error(`${mode} failed`);
   const blob = await res.blob();
@@ -153,13 +158,17 @@ function sleeveShapePath(shoulderX, shoulderY, dir, sleeveLen) {
   return `M ${shoulderX} ${capY} L ${outX} ${shoulderY + 4} L ${hemOutX} ${hemY} L ${hemInX} ${hemY} L ${shoulderX} ${underarmY} Z`;
 }
 
+const FIT_WIDTH_MUL = { fitted: 1, semifitted: 1.06, loose: 1.14 };
+
 function BodiceFlat({ d, view }) {
   const isBack = view === "back";
   const necklineStyle = d.necklineStyle || "crew";
+  const dartStyle = d.dartStyle || "waist";
   const isV = necklineStyle === "v" && !isBack;
+  const fitMul = FIT_WIDTH_MUL[d.fit] || 1;
   const pxPerIn = 60 / 35;
-  const bustW = Math.max((d.bust || 35.5) * pxPerIn, 30);
-  const waistW = Math.max((d.waist || 28) * pxPerIn, 22);
+  const bustW = Math.max((d.bust || 35.5) * pxPerIn * fitMul, 30);
+  const waistW = Math.max((d.waist || 28) * pxPerIn * fitMul, 22);
   const shoulderW = bustW * 0.62;
   const neckWMul = necklineStyle === "boat" ? 1.5 : necklineStyle === "scoop" ? 1.1 : 1;
   const neckW = Math.max((d.neckline || 14.5) * 0.55 * neckWMul, 10);
@@ -207,6 +216,29 @@ function BodiceFlat({ d, view }) {
             <line x1={cx - shoulderW * 0.24} y1={waistY - 26} x2={cx - shoulderW * 0.1} y2={waistY} stroke={CHAR} strokeWidth="0.7" strokeDasharray="2 2" />
             <line x1={cx + shoulderW * 0.24} y1={waistY - 26} x2={cx + shoulderW * 0.1} y2={waistY} stroke={CHAR} strokeWidth="0.7" strokeDasharray="2 2" />
           </>
+        ) : dartStyle === "princess" ? (
+          <>
+            <path d={`M ${cx - shoulderW * 0.15} ${shoulderY + 6} Q ${cx - shoulderW * 0.3} ${bustY} ${cx - shoulderW * 0.18} ${waistY}`} fill="none" stroke={BLUE} strokeWidth="1.1" />
+            <path d={`M ${cx + shoulderW * 0.15} ${shoulderY + 6} Q ${cx + shoulderW * 0.3} ${bustY} ${cx + shoulderW * 0.18} ${waistY}`} fill="none" stroke={BLUE} strokeWidth="1.1" />
+            <circle cx={cx - shoulderW * 0.2} cy={bustY} r="1.6" fill={ORANGE} />
+            <circle cx={cx + shoulderW * 0.2} cy={bustY} r="1.6" fill={ORANGE} />
+          </>
+        ) : dartStyle === "shoulder" ? (
+          <>
+            <line x1={cx - shoulderW * 0.15} y1={shoulderY + 6} x2={cx - shoulderW * 0.2} y2={bustY} stroke={CHAR} strokeWidth="0.7" strokeDasharray="2 2" />
+            <line x1={cx + shoulderW * 0.15} y1={shoulderY + 6} x2={cx + shoulderW * 0.2} y2={bustY} stroke={CHAR} strokeWidth="0.7" strokeDasharray="2 2" />
+            <line x1={cx} y1={bustY + 12} x2={cx} y2={waistY} stroke={CHAR} strokeWidth="0.7" strokeDasharray="2 2" />
+            <circle cx={cx - shoulderW * 0.2} cy={bustY} r="1.6" fill={ORANGE} />
+            <circle cx={cx + shoulderW * 0.2} cy={bustY} r="1.6" fill={ORANGE} />
+          </>
+        ) : dartStyle === "side" ? (
+          <>
+            <line x1={cx - shoulderW * 0.34} y1={bustY} x2={cx - shoulderW * 0.2} y2={bustY} stroke={CHAR} strokeWidth="0.7" strokeDasharray="2 2" />
+            <line x1={cx + shoulderW * 0.34} y1={bustY} x2={cx + shoulderW * 0.2} y2={bustY} stroke={CHAR} strokeWidth="0.7" strokeDasharray="2 2" />
+            <line x1={cx} y1={bustY + 12} x2={cx} y2={waistY} stroke={CHAR} strokeWidth="0.7" strokeDasharray="2 2" />
+            <circle cx={cx - shoulderW * 0.2} cy={bustY} r="1.6" fill={ORANGE} />
+            <circle cx={cx + shoulderW * 0.2} cy={bustY} r="1.6" fill={ORANGE} />
+          </>
         ) : (
           <>
             <line x1={cx - shoulderW * 0.2} y1={bustY} x2={cx - shoulderW * 0.14} y2={waistY} stroke={CHAR} strokeWidth="0.7" strokeDasharray="2 2" />
@@ -250,6 +282,8 @@ export default function CreatePattern() {
   });
   const [necklineStyle, setNecklineStyle] = useState(() => readPaidOrder()?.necklineStyle || "crew");
   const [sleeveType, setSleeveType] = useState(() => readPaidOrder()?.sleeveType || "sleeveless");
+  const [fit, setFit] = useState(() => readPaidOrder()?.fit || "fitted");
+  const [dartStyle, setDartStyle] = useState(() => readPaidOrder()?.dartStyle || "waist");
   const [preview, setPreview] = useState(null);
   const [previewing, setPreviewing] = useState(false);
   const [generated, setGenerated] = useState(() => (readPaidOrder() ? "paid" : null));
@@ -261,6 +295,7 @@ export default function CreatePattern() {
   const FIELDS = garment === "bodice" ? BODICE_FIELDS : SKIRT_FIELDS;
   const groups = garment === "bodice" ? [...new Set(BODICE_FIELDS.map((f) => f.group))] : null;
   const showSleeveMeasurements = garment === "bodice" && sleeveType !== "sleeveless";
+  const currentOrder = () => ({ garment, m, style, necklineStyle, sleeveType, fit, dartStyle });
 
   const switchGarment = (g) => {
     setGarment(g);
@@ -271,12 +306,15 @@ export default function CreatePattern() {
   };
 
   // sketch-only derived data for the flat preview (no real drafting math)
-  const d = useMemo(() => sketchData(garment, m, necklineStyle, sleeveType), [garment, m, necklineStyle, sleeveType]);
+  const d = useMemo(
+    () => sketchData(garment, m, necklineStyle, sleeveType, fit, dartStyle),
+    [garment, m, necklineStyle, sleeveType, fit, dartStyle]
+  );
 
   const showPreview = async () => {
     setPreviewing(true);
     try {
-      const { images, total } = await fetchPreview(garment, m, style, necklineStyle, sleeveType, 3);
+      const { images, total } = await fetchPreview(currentOrder(), 3);
       setPreview({ imgs: images, total });
     } catch (e) {
       setPreview({ imgs: [], total: 0 });
@@ -286,13 +324,13 @@ export default function CreatePattern() {
 
   const handleGenerate = async (tier) => {
     const styleDesc = garment === "bodice"
-      ? `${NECKLINE_STYLES.find((n) => n.id === necklineStyle)?.label || "Crew neck"}, ${SLEEVE_STYLES.find((s) => s.id === sleeveType)?.label || "Sleeveless"}`
+      ? `${BODICE_FITS.find((f) => f.id === fit)?.label || "Fitted"} ${NECKLINE_STYLES.find((n) => n.id === necklineStyle)?.label || "Crew neck"}, ${SLEEVE_STYLES.find((s) => s.id === sleeveType)?.label || "Sleeveless"}, ${BUST_SHAPING_STYLES.find((b) => b.id === dartStyle)?.label || "Waist dart"}`
       : styleLabelOf(style);
     if (tier === "paid") {
       setPaying(true);
       try {
         if (typeof window !== "undefined") {
-          window.sessionStorage.setItem("fitpattrn_order", JSON.stringify({ garment, m, style, necklineStyle, sleeveType }));
+          window.sessionStorage.setItem("fitpattrn_order", JSON.stringify(currentOrder()));
         }
         const res = await fetch("/api/create-payment", {
           method: "POST",
@@ -314,7 +352,7 @@ export default function CreatePattern() {
       // free trial — watermarked PDF from the server
       setDownloading(true);
       try {
-        await downloadFromServer(garment, m, style, necklineStyle, sleeveType, "trial");
+        await downloadFromServer(currentOrder(), "trial");
         setGenerated("trial");
       } catch (e) {
         alert("Could not build the trial pattern. Please try again.");
@@ -331,7 +369,7 @@ export default function CreatePattern() {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     if (params.get("paid") === "1") {
-      downloadFromServer(garment, m, style, necklineStyle, sleeveType, "final").catch(() => {
+      downloadFromServer(currentOrder(), "final").catch(() => {
         alert("Payment received, but the download didn't start. Use the download button below.");
       });
       window.history.replaceState({}, "", window.location.pathname);
@@ -346,14 +384,7 @@ export default function CreatePattern() {
     })();
     setDownloading(true);
     try {
-      await downloadFromServer(
-        saved ? saved.garment : garment,
-        saved ? saved.m : m,
-        saved ? saved.style : style,
-        saved ? saved.necklineStyle : necklineStyle,
-        saved ? saved.sleeveType : sleeveType,
-        "final"
-      );
+      await downloadFromServer(saved || currentOrder(), "final");
     } catch (e) {
       alert("Could not build the pattern. Please try again.");
     }
@@ -408,7 +439,35 @@ export default function CreatePattern() {
 
           {garment === "bodice" ? (
             <>
-              <p style={{ ...S.eyebrow, marginTop: 24 }}>Neckline</p>
+              <p style={{ ...S.eyebrow, marginTop: 24 }}>Fit</p>
+              <div style={S.styleRow}>
+                {BODICE_FITS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => { setFit(f.id); setGenerated(null); setPreview(null); }}
+                    style={{ ...S.styleBtn, ...(fit === f.id ? S.styleOn : {}) }}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <p style={{ ...S.eyebrow, marginTop: 18 }}>Bust shaping style</p>
+              <div style={S.styleRow}>
+                {BUST_SHAPING_STYLES.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => { setDartStyle(b.id); setGenerated(null); setPreview(null); }}
+                    style={{ ...S.styleBtn, ...(dartStyle === b.id ? S.styleOn : {}) }}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+
+              <p style={{ ...S.eyebrow, marginTop: 18 }}>Neckline</p>
               <div style={S.styleRow}>
                 {NECKLINE_STYLES.map((n) => (
                   <button
@@ -456,7 +515,7 @@ export default function CreatePattern() {
 
           <p style={S.saNote}>
             {garment === "bodice"
-              ? `Seam allowances: neckline 1/4", shoulder 1/2", armhole 3/8", side 1/2", center back 3/4", hem 1 1/4"${showSleeveMeasurements ? " (sleeve cap 3/8\", hem 1 1/4\")" : ""}. Waist darts shape the bust and back; Center Front and Center Back are cut on the straight grain.`
+              ? `Seam allowances: neckline 1/4", shoulder 1/2", armhole 3/8", side 1/2", center back 3/4", hem 1 1/4"${showSleeveMeasurements ? " (sleeve cap 3/8\", hem 1 1/4\")" : ""}. ${dartStyle === "princess" ? "Bust shaping is built into the princess seam; Center Front and Side Front are separate pieces." : "Darts shape the bust and back; Center Front and Center Back are cut on the straight grain."}`
               : "Seam allowances: waist 1/4\", side 1/2\", center back 3/4\", hem 1 1/4\". Center Back has the zipper and kick pleat; Center Front is cut on the fold."}
           </p>
         </section>
@@ -466,7 +525,7 @@ export default function CreatePattern() {
             <span style={S.flatMiniTitle}>How it will look</span>
             <span style={S.flatStyleTag}>
               {garment === "bodice"
-                ? `${NECKLINE_STYLES.find((n) => n.id === necklineStyle)?.label}, ${SLEEVE_STYLES.find((s) => s.id === sleeveType)?.label}`
+                ? `${BODICE_FITS.find((f) => f.id === fit)?.label}, ${NECKLINE_STYLES.find((n) => n.id === necklineStyle)?.label}, ${SLEEVE_STYLES.find((s) => s.id === sleeveType)?.label}`
                 : styleLabelOf(style)}
             </span>
           </div>

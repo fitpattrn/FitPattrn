@@ -15,9 +15,11 @@
 
 import { jsPDF } from "jspdf";
 import { draftBodice } from "@/lib/bodice-engine";
-import { bodicePanelSegments, sleevePanelSegments } from "@/lib/bodice-panels";
-import { NECKLINE_STYLES, SLEEVE_STYLES } from "@/lib/measurements";
+import { bodicePanelSegments, sleevePanelSegments, princessFrontPanels } from "@/lib/bodice-panels";
+import { BODICE_FITS, BUST_SHAPING_STYLES, NECKLINE_STYLES, SLEEVE_STYLES } from "@/lib/measurements";
 
+const BODICE_FIT_LABELS = Object.fromEntries(BODICE_FITS.map((f) => [f.id, f.label]));
+const DART_STYLE_LABELS = Object.fromEntries(BUST_SHAPING_STYLES.map((b) => [b.id, b.label]));
 const NECKLINE_LABELS = Object.fromEntries(NECKLINE_STYLES.map((n) => [n.id, n.label]));
 const SLEEVE_LABELS = Object.fromEntries(SLEEVE_STYLES.map((s) => [s.id, s.label]));
 
@@ -69,7 +71,8 @@ function draftSkirt({ waist, hip, bustDistance, skirtLength, hipMovement = 1 }) 
 
 const STYLE_LABELS = {
   straight: "Straight", pencil: "Pencil", semi: "Semi A-line",
-  medium: "Medium A-line", full: "Full A-line", fitted: "Fitted block",
+  medium: "Medium A-line", full: "Full A-line",
+  fitted: "Fitted", semifitted: "Semi-fitted", loose: "Loose fit",
 };
 function styleLabelOf(id) { return STYLE_LABELS[id] || "Straight"; }
 
@@ -227,10 +230,10 @@ function measurementSummary(d, garment) {
 
 function drawCover(doc, d, watermark, garment) {
   const title = garment === "bodice"
-    ? `${NECKLINE_LABELS[d.necklineStyle] || "Crew neck"}, ${SLEEVE_LABELS[d.sleeveType] || "Sleeveless"} Bodice`
+    ? `${BODICE_FIT_LABELS[d.fit] || "Fitted"} ${NECKLINE_LABELS[d.necklineStyle] || "Crew neck"}, ${SLEEVE_LABELS[d.sleeveType] || "Sleeveless"}, ${DART_STYLE_LABELS[d.dartStyle] || "Waist dart"} Bodice`
     : `${d.styleLabel || "Straight"} Skirt`;
   doc.setFontSize(20); doc.setTextColor(31, 111, 168); doc.text("FitPattrn", PMARGIN, 30);
-  doc.setFontSize(11); doc.setTextColor(60); doc.text(`${title} — made to measure`, PMARGIN, 40);
+  doc.setFontSize(11); doc.setTextColor(60); doc.text(`${title} \u2014 made to measure`, PMARGIN, 40);
   doc.setFontSize(9); doc.setTextColor(90);
   doc.text(measurementSummary(d, garment), PMARGIN, 52);
   doc.setLineWidth(0.3); doc.setDrawColor(0); doc.rect(PMARGIN, 65, 50, 50);
@@ -241,17 +244,22 @@ function drawCover(doc, d, watermark, garment) {
   doc.setFontSize(8); doc.setTextColor(60);
   doc.text("Notches (small triangle marks) help you align and join the pieces:", PMARGIN, 148);
   doc.text("\u2022 'side' notches on Front and Back mark the side seams that sew together.", PMARGIN, 154);
+  let ny = 160;
   if (garment === "bodice") {
-    doc.text("\u2022 'shoulder' and 'underarm' notches match Front to Back at the shoulder and armhole.", PMARGIN, 160);
-    doc.text("\u2022 'dart' marks fold points at the waist. Match labels on Front and Back when sewing.", PMARGIN, 166);
+    doc.text("\u2022 'shoulder' and 'underarm' notches match Front to Back at the shoulder and armhole.", PMARGIN, ny); ny += 6;
+    if (d.dartStyle === "princess") {
+      doc.text("\u2022 'princess' notches match Center Front to Side Front along the curved seam.", PMARGIN, ny); ny += 6;
+    } else {
+      doc.text("\u2022 'dart' marks fold points. Match labels on Front and Back when sewing.", PMARGIN, ny); ny += 6;
+    }
     if (d.sleeveType && d.sleeveType !== "sleeveless") {
-      doc.text("\u2022 On the sleeve: single notch = front armhole, double notch = back armhole.", PMARGIN, 172);
+      doc.text("\u2022 On the sleeve: single notch = front armhole, double notch = back armhole.", PMARGIN, ny); ny += 6;
     }
   } else {
-    doc.text("\u2022 'hip' marks the hip line for alignment. 'zipper end' marks where the back zipper stops.", PMARGIN, 160);
-    doc.text("\u2022 'dart' marks fold points at the waist. Match labels on Front and Back when sewing.", PMARGIN, 166);
+    doc.text("\u2022 'hip' marks the hip line for alignment. 'zipper end' marks where the back zipper stops.", PMARGIN, ny); ny += 6;
+    doc.text("\u2022 'dart' marks fold points at the waist. Match labels on Front and Back when sewing.", PMARGIN, ny); ny += 6;
   }
-  if (watermark) { doc.setFontSize(16); doc.setTextColor(200); doc.text("TRIAL COPY — watermarked", PMARGIN, 140); }
+  if (watermark) { doc.setFontSize(16); doc.setTextColor(200); doc.text("TRIAL COPY \u2014 watermarked", PMARGIN, 140); }
 }
 
 function waistbandSegments(d) {
@@ -291,7 +299,8 @@ function waistbandSegments(d) {
 // ── panel dispatch (skirt vs bodice) ─────────────────────────────────────────
 function getPanels(d, garment) {
   if (garment === "bodice") {
-    const panels = [bodicePanelSegments(d, "back"), bodicePanelSegments(d, "front")];
+    const front = d.dartStyle === "princess" ? princessFrontPanels(d) : [bodicePanelSegments(d, "front")];
+    const panels = [bodicePanelSegments(d, "back"), ...front];
     if (d.sleeveType && d.sleeveType !== "sleeveless") panels.push(sleevePanelSegments(d));
     return panels;
   }
@@ -384,7 +393,7 @@ function buildPreviewImages(d, maxPages, garment) {
 }
 
 // ── input sanitation ─────────────────────────────────────────────────────────
-function buildDraft(measurements, style, garment, necklineStyle, sleeveType) {
+function buildDraft(measurements, style, garment, necklineStyle, sleeveType, fit, dartStyle) {
   const num = (v, fallback) => {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? n : fallback;
@@ -404,10 +413,12 @@ function buildDraft(measurements, style, garment, necklineStyle, sleeveType) {
       neckline: num(measurements?.neckline, 14.5),
       upperArm: num(measurements?.upperArm, 11),
     };
-    const d = draftBodice(raw);
-    d.style = "fitted";
+    const fitId = BODICE_FIT_LABELS[fit] ? fit : "fitted";
+    const d = draftBodice(raw, fitId);
+    d.style = fitId;
     d.necklineStyle = NECKLINE_LABELS[necklineStyle] ? necklineStyle : "crew";
     d.sleeveType = SLEEVE_LABELS[sleeveType] ? sleeveType : "sleeveless";
+    d.dartStyle = DART_STYLE_LABELS[dartStyle] ? dartStyle : "waist";
     d.upperArm = raw.upperArm;
     return d;
   }
@@ -432,9 +443,9 @@ export async function POST(request) {
     });
   }
 
-  const { mode, measurements, style, maxPreview, necklineStyle, sleeveType } = body || {};
+  const { mode, measurements, style, maxPreview, necklineStyle, sleeveType, fit, dartStyle } = body || {};
   const garment = body?.garment === "bodice" ? "bodice" : "skirt";
-  const d = buildDraft(measurements, style, garment, necklineStyle, sleeveType);
+  const d = buildDraft(measurements, style, garment, necklineStyle, sleeveType, fit, dartStyle);
 
   if (mode === "preview") {
     const { imgs, total } = buildPreviewImages(d, Math.min(Number(maxPreview) || 3, 6), garment);
