@@ -14,6 +14,8 @@
 // testing but must be locked down before real money flows.
 
 import { jsPDF } from "jspdf";
+import { draftBodice } from "@/lib/bodice-engine";
+import { bodicePanelSegments } from "@/lib/bodice-panels";
 
 // ── constants ────────────────────────────────────────────────────────────────
 const MM = 25.4;
@@ -63,7 +65,7 @@ function draftSkirt({ waist, hip, bustDistance, skirtLength, hipMovement = 1 }) 
 
 const STYLE_LABELS = {
   straight: "Straight", pencil: "Pencil", semi: "Semi A-line",
-  medium: "Medium A-line", full: "Full A-line",
+  medium: "Medium A-line", full: "Full A-line", fitted: "Fitted block",
 };
 function styleLabelOf(id) { return STYLE_LABELS[id] || "Straight"; }
 
@@ -212,11 +214,19 @@ function tilePanel(doc, panel, watermark) {
   return cols * rows;
 }
 
-function drawCover(doc, d, watermark) {
+function measurementSummary(d, garment) {
+  if (garment === "bodice") {
+    return `Bust ${f8(d.raw.bust)}"  Waist ${f8(d.raw.waist)}"  Hips ${f8(d.raw.hips)}"  Front waist len ${f8(d.frontWaistLength)}"`;
+  }
+  return `Waist ${f8(d.waist)}"  Hip ${f8(d.hip)}"  Bust dist ${f8(d.bust)}"  Length ${f8(d.skirtLength)}"`;
+}
+
+function drawCover(doc, d, watermark, garment) {
+  const garmentLabel = garment === "bodice" ? "Bodice" : "Skirt";
   doc.setFontSize(20); doc.setTextColor(31, 111, 168); doc.text("FitPattrn", PMARGIN, 30);
-  doc.setFontSize(11); doc.setTextColor(60); doc.text(`${d.styleLabel || "Straight"} Skirt — made to measure`, PMARGIN, 40);
+  doc.setFontSize(11); doc.setTextColor(60); doc.text(`${d.styleLabel || "Straight"} ${garmentLabel} — made to measure`, PMARGIN, 40);
   doc.setFontSize(9); doc.setTextColor(90);
-  doc.text(`Waist ${f8(d.waist)}"  Hip ${f8(d.hip)}"  Bust dist ${f8(d.bust)}"  Length ${f8(d.skirtLength)}"`, PMARGIN, 52);
+  doc.text(measurementSummary(d, garment), PMARGIN, 52);
   doc.setLineWidth(0.3); doc.setDrawColor(0); doc.rect(PMARGIN, 65, 50, 50);
   doc.setFontSize(8); doc.setTextColor(60); doc.text("Print at 100% (no scaling). This square must measure 50mm.", PMARGIN, 122);
   doc.text("Tape sheets matching the overlap edges and the page grid.", PMARGIN, 128);
@@ -225,8 +235,13 @@ function drawCover(doc, d, watermark) {
   doc.setFontSize(8); doc.setTextColor(60);
   doc.text("Notches (small triangle marks) help you align and join the pieces:", PMARGIN, 148);
   doc.text("\u2022 'side' notches on Front and Back mark the side seams that sew together.", PMARGIN, 154);
-  doc.text("\u2022 'hip' marks the hip line for alignment. 'zipper end' marks where the back zipper stops.", PMARGIN, 160);
-  doc.text("\u2022 'dart' marks fold points at the waist. Match labels on Front and Back when sewing.", PMARGIN, 166);
+  if (garment === "bodice") {
+    doc.text("\u2022 'shoulder' and 'underarm' notches match Front to Back at the shoulder and armhole.", PMARGIN, 160);
+    doc.text("\u2022 'dart' marks fold points at the waist. Match labels on Front and Back when sewing.", PMARGIN, 166);
+  } else {
+    doc.text("\u2022 'hip' marks the hip line for alignment. 'zipper end' marks where the back zipper stops.", PMARGIN, 160);
+    doc.text("\u2022 'dart' marks fold points at the waist. Match labels on Front and Back when sewing.", PMARGIN, 166);
+  }
   if (watermark) { doc.setFontSize(16); doc.setTextColor(200); doc.text("TRIAL COPY — watermarked", PMARGIN, 140); }
 }
 
@@ -264,11 +279,18 @@ function waistbandSegments(d) {
   return { segs, bboxW, bboxH, label: "Waistband \u00b7 cut twice" };
 }
 
-function buildPatternPDF(d, watermark) {
+// ── panel dispatch (skirt vs bodice) ─────────────────────────────────────────
+function getPanels(d, garment) {
+  if (garment === "bodice") {
+    return [bodicePanelSegments(d, "back"), bodicePanelSegments(d, "front")];
+  }
+  return [panelSegments(d, "back"), panelSegments(d, "front")];
+}
+
+function buildPatternPDF(d, watermark, garment) {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
-  drawCover(doc, d, watermark);
-  tilePanel(doc, panelSegments(d, "back"), watermark);
-  tilePanel(doc, panelSegments(d, "front"), watermark);
+  drawCover(doc, d, watermark, garment);
+  for (const panel of getPanels(d, garment)) tilePanel(doc, panel, watermark);
   return doc;
 }
 
@@ -320,42 +342,60 @@ function drawSingleTile(doc, panel, localIdx, watermark) {
   if (watermark) { doc.setFontSize(30); doc.setTextColor(210); doc.text("FITPATTRN · TRIAL", A4.w / 2, A4.h / 2 + 30, { align: "center", angle: 24 }); }
 }
 
-function renderSinglePage(d, pageIndex) {
+function renderSinglePage(d, pageIndex, garment) {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const dd = { ...d, styleLabel: styleLabelOf(d.style) };
   if (pageIndex === 1) {
-    drawCover(doc, dd, true);
+    drawCover(doc, dd, true, garment);
     return doc.output("dataurlstring");
   }
-  const back = panelSegments(dd, "back");
-  const front = panelSegments(dd, "front");
-  const backCount = tileCount(back);
-  const tileIdx = pageIndex - 1;
+  let tileIdx = pageIndex - 1;
   let panel, localIdx;
-  if (tileIdx <= backCount) { panel = back; localIdx = tileIdx; }
-  else { panel = front; localIdx = tileIdx - backCount; }
+  for (const p of getPanels(dd, garment)) {
+    const count = tileCount(p);
+    if (tileIdx <= count) { panel = p; localIdx = tileIdx; break; }
+    tileIdx -= count;
+  }
   drawSingleTile(doc, panel, localIdx, true);
   return doc.output("dataurlstring");
 }
 
-function buildPreviewImages(d, maxPages) {
+function buildPreviewImages(d, maxPages, garment) {
   const dd = { ...d, style: d.style, styleLabel: styleLabelOf(d.style) };
-  const full = buildPatternPDF({ ...dd, styleLabel: styleLabelOf(dd.style) }, true);
+  const full = buildPatternPDF(dd, true, garment);
   const total = full.getNumberOfPages();
   const n = Math.min(maxPages, total);
   const imgs = [];
   for (let p = 1; p <= n; p++) {
-    try { imgs.push(renderSinglePage(dd, p)); } catch (e) {}
+    try { imgs.push(renderSinglePage(dd, p, garment)); } catch (e) {}
   }
   return { imgs, total };
 }
 
 // ── input sanitation ─────────────────────────────────────────────────────────
-function buildDraft(measurements, style) {
+function buildDraft(measurements, style, garment) {
   const num = (v, fallback) => {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? n : fallback;
   };
+  if (garment === "bodice") {
+    const raw = {
+      bust: num(measurements?.bust, 35.5),
+      waist: num(measurements?.waist, 28),
+      hips: num(measurements?.hips, 37.5),
+      frontWaistLength: num(measurements?.frontWaistLength, 16.5),
+      backWaistLength: num(measurements?.backWaistLength, 15.75),
+      bustDistance: num(measurements?.bustDistance, 7),
+      bustPoint: num(measurements?.bustPoint, 10),
+      shoulderLength: num(measurements?.shoulderLength, 5),
+      frontChest: num(measurements?.frontChest, 13),
+      backChest: num(measurements?.backChest, 14),
+      neckline: num(measurements?.neckline, 14.5),
+    };
+    const d = draftBodice(raw);
+    d.style = "fitted";
+    return d;
+  }
   const d = draftSkirt({
     waist: num(measurements?.waist, 28),
     hip: num(measurements?.hip, 37.5),
@@ -378,10 +418,11 @@ export async function POST(request) {
   }
 
   const { mode, measurements, style, maxPreview } = body || {};
-  const d = buildDraft(measurements, style);
+  const garment = body?.garment === "bodice" ? "bodice" : "skirt";
+  const d = buildDraft(measurements, style, garment);
 
   if (mode === "preview") {
-    const { imgs, total } = buildPreviewImages(d, Math.min(Number(maxPreview) || 3, 6));
+    const { imgs, total } = buildPreviewImages(d, Math.min(Number(maxPreview) || 3, 6), garment);
     return new Response(JSON.stringify({ images: imgs, total }), {
       status: 200, headers: { "Content-Type": "application/json" },
     });
@@ -392,13 +433,13 @@ export async function POST(request) {
     // clean PDF (e.g. check a paid session token / webhook record). As written,
     // this trusts the caller — fine for local testing, NOT for production.
     const dd = { ...d, styleLabel: styleLabelOf(d.style) };
-    const doc = buildPatternPDF(dd, false);
+    const doc = buildPatternPDF(dd, false, garment);
     const arraybuffer = doc.output("arraybuffer");
     return new Response(Buffer.from(arraybuffer), {
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": 'attachment; filename="fitpattrn-skirt.pdf"',
+        "Content-Disposition": `attachment; filename="fitpattrn-${garment}.pdf"`,
       },
     });
   }
