@@ -14,6 +14,7 @@
 // testing but must be locked down before real money flows.
 
 import { jsPDF } from "jspdf";
+import { draftBodice } from "../../../lib/bodice-engine.js";
 
 // ── constants ────────────────────────────────────────────────────────────────
 const MM = 25.4;
@@ -78,8 +79,157 @@ function hemTreatment(style, isBack) {
   }
 }
 
-// ── panel geometry ───────────────────────────────────────────────────────────
+// ── bodice panel geometry (standard flat-pattern block, not from source notes) ─
+// Built from the chart values in lib/bodice-engine.js using a generic bodice
+// sloper construction: CF/CB neck point at the origin, neckline curve to the
+// shoulder-neck point, shoulder seam, armhole curve down to the underarm
+// (bust-level) point, a shaped side seam to the waist, and the waist line back
+// to center. Seam allowances are added as an outward offset per edge (exact
+// for straight edges, an approximation for the two curves) — reasonable for
+// the small allowances used here (1/4"–3/4"), not a geometric guarantee.
+function bodicePanelSegments(d, kind) {
+  const isBack = kind === "back";
+  const sa = d.SA;
+  const NW = isBack ? d.BNW : d.FNW;
+  const NH = isBack ? d.BNH : d.FNH;
+  const shoulderLevel = isBack ? d.BSL : d.FSL;
+  const chestW = isBack ? d.backChest : d.frontChest;
+  const bustW = isBack ? d.B.back : d.B.front;
+  const waistW = isBack ? d.W.back : d.W.front;
+  const waistLen = isBack ? d.backWaistLength : d.frontWaistLength;
+  const armDepth = Math.max(waistLen - d.USL, 3);
+  const SL = d.shoulderLength;
+
+  // shoulder point: on a line from the neck-shoulder point, length SL, ending
+  // at the shoulder-level height
+  const dy = Math.max(shoulderLevel - NH, 0.5);
+  const dx = Math.sqrt(Math.max(SL * SL - dy * dy, 0.5));
+  const spX = NW + dx, spY = shoulderLevel;
+
+  const leftSA = isBack ? sa.cb : 0; // front is cut on fold — no SA at CF
+  const X = (i) => (leftSA + i) * MM;
+  const Y = (i) => i * MM;
+
+  const N1 = [X(0), Y(0)];               // CF/CB neck point
+  const N2 = [X(NW), Y(NH)];             // neckline / shoulder point
+  const SP = [X(spX), Y(spY)];           // shoulder tip
+  const UA = [X(bustW), Y(armDepth)];    // underarm point
+  const WPt = [X(waistW), Y(waistLen)];  // waist point (side)
+  const WC = [X(0), Y(waistLen)];        // waist point (center)
+
+  // armhole control point: bulge outward from the SP–UA midpoint, rather than
+  // an absolute height, so it always lands between the two endpoints. Chest
+  // width (chestW) isn't a point on the armhole curve — it's a separate
+  // cross-check measurement — so it's used only to nudge the bulge amount.
+  const armCtrl = [
+    X(spX + (bustW - spX) * 0.55 + Math.max(chestW - (spX + bustW) / 2, 0) * 0.3),
+    Y((spY + armDepth) / 2 - (armDepth - spY) * 0.12),
+  ];
+
+  const segs = [];
+  const line = (p1, p2, style) => segs.push({ x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], style: style || "net" });
+  const curve = (p1, p2, ctrl, style) => segs.push({ x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], style: style || "net", curve: { cx: ctrl[0], cy: ctrl[1] } });
+
+  // ── seamlines ──
+  line(N1, WC, isBack ? "cb" : "fold");
+  curve(N1, N2, [X(NW), Y(0)]);                       // neckline
+  line(N2, SP);                                        // shoulder
+  curve(SP, UA, armCtrl);                               // armhole
+  curve(UA, WPt, [X((bustW + waistW) / 2 - 0.3), Y((armDepth + waistLen) / 2)]); // side seam
+  line(WPt, WC, "dash");                                // waist line (reference — cut line carries the real edge)
+
+  // ── grainline ──
+  const gx = X(waistW * 0.45);
+  segs.push({ x1: gx, y1: Y(armDepth * 0.6), x2: gx, y2: Y(waistLen * 0.9), style: "grain" });
+
+  // ── darts ──
+  const dart = (cx, o, dep, tipY) => {
+    const half = (o / 2) * MM;
+    const tip = [X(cx), Y(tipY)];
+    line([X(cx) - half, Y(waistLen)], tip);
+    line([X(cx) + half, Y(waistLen)], tip);
+    return half;
+  };
+  if (isBack) {
+    const cx = waistW * 0.55;
+    const half = dart(cx, d.backDart.opening, d.backDart.depth, Math.max(waistLen - d.backDart.depth, 1));
+    notch(segs, X(cx) - half, Y(waistLen), "top", "", "dart");
+    notch(segs, X(cx) + half, Y(waistLen), "top", "", "");
+  } else {
+    const bpX = d.bustDistance / 2, bpY = Math.max(d.bustPoint - 1, armDepth * 0.6);
+    const half1 = dart(bpX, d.frontDart.opening, d.frontDart.depth, bpY);
+    notch(segs, X(bpX) - half1, Y(waistLen), "top", "", "dart");
+    notch(segs, X(bpX) + half1, Y(waistLen), "top", "", "");
+    const cx2 = (bpX + waistW) / 2;
+    const half2 = dart(cx2, d.frontDart.opening, d.frontDart.depth, bpY);
+    notch(segs, X(cx2) - half2, Y(waistLen), "top", "", "dart");
+    notch(segs, X(cx2) + half2, Y(waistLen), "top", "", "");
+  }
+
+  // ── match notches ──
+  notch(segs, ...SP, "top", "", "shoulder");
+  notch(segs, ...UA, "side", "", "underarm");
+  notch(segs, ...WPt, "bottom", "", "waist");
+
+  // ── cut lines (seam allowance, outward offset per edge) ──
+  const norm = (ax, ay, bx, by) => {
+    const dx2 = bx - ax, dy2 = by - ay;
+    const len = Math.hypot(dx2, dy2) || 1;
+    return [dy2 / len, -dx2 / len]; // outward normal for a clockwise loop
+  };
+  const push = (p, n, amt) => [p[0] + n[0] * amt * MM, p[1] + n[1] * amt * MM];
+  const nNeck = norm(...N1, ...N2), nShoulder = norm(...N2, ...SP);
+  const nArm = norm(...SP, ...UA), nSide = norm(...UA, ...WPt), nWaist = norm(...WPt, ...WC);
+
+  const cN1 = push(N1, nNeck, sa.neckline);
+  const cN2 = push(N2, [(nNeck[0] + nShoulder[0]) / 2, (nNeck[1] + nShoulder[1]) / 2], (sa.neckline + sa.shoulder) / 2);
+  const cSP = push(SP, [(nShoulder[0] + nArm[0]) / 2, (nShoulder[1] + nArm[1]) / 2], (sa.shoulder + sa.armhole) / 2);
+  const cUA = push(UA, [(nArm[0] + nSide[0]) / 2, (nArm[1] + nSide[1]) / 2], (sa.armhole + sa.side) / 2);
+  const cWPt = push(WPt, [(nSide[0] + nWaist[0]) / 2, (nSide[1] + nWaist[1]) / 2], (sa.side + sa.hem) / 2);
+  const cWC = push(WC, nWaist, sa.hem);
+  const cN1b = [X(0) - (isBack ? sa.cb * MM : 0), Y(0)];
+  const cWCb = [X(0) - (isBack ? sa.cb * MM : 0), Y(waistLen) + sa.hem * MM];
+
+  curve(cN1, cN2, push([X(NW), Y(0)], nNeck, sa.neckline), "cut");
+  line(cN2, cSP, "cut");
+  curve(cSP, cUA, push(armCtrl, nArm, sa.armhole), "cut");
+  curve(cUA, cWPt, push([X((bustW + waistW) / 2 - 0.3), Y((armDepth + waistLen) / 2)], nSide, sa.side), "cut");
+  line(cWPt, cWCb, "cut");
+  line(cWCb, cN1b, "cut");
+  line(cN1b, cN1, "cut");
+
+  const bboxW = (leftSA + Math.max(bustW, waistW, spX) + sa.side + 1) * MM;
+  const bboxH = (waistLen + sa.hem + 1) * MM;
+  return {
+    segs, bboxW, bboxH,
+    label: isBack ? "Back Bodice · cut twice" : "Front Bodice · cut on fold",
+  };
+}
+
+function notch(segs, nx, ny, edge, num, label) {
+  const m = 2.2;
+  const dirIn = 1;
+  if (edge === "top") {
+    segs.push({ x1: nx - m, y1: ny, x2: nx, y2: ny - m, style: "notch" });
+    segs.push({ x1: nx, y1: ny - m, x2: nx + m, y2: ny, style: "notch" });
+  } else if (edge === "bottom") {
+    segs.push({ x1: nx - m, y1: ny, x2: nx, y2: ny + m, style: "notch" });
+    segs.push({ x1: nx, y1: ny + m, x2: nx + m, y2: ny, style: "notch" });
+  } else {
+    segs.push({ x1: nx, y1: ny - m, x2: nx - m * dirIn, y2: ny, style: "notch" });
+    segs.push({ x1: nx - m * dirIn, y1: ny, x2: nx, y2: ny + m, style: "notch" });
+  }
+  if (num || label) {
+    const tx = edge === "side" ? nx + m * 2.6 : nx;
+    const ty = edge === "top" ? ny - 7 : edge === "bottom" ? ny + 7 : ny + 1.2;
+    const txt = (num ? num + " " : "") + (label || "");
+    segs.push({ label: txt, lx: tx, ly: ty, anchor: edge === "side" ? "start" : "center", style: "label" });
+  }
+}
+
+// ── skirt panel geometry ────────────────────────────────────────────────────
 function panelSegments(d, kind) {
+  if (d.garmentType === "bodice") return bodicePanelSegments(d, kind);
   const isBack = kind === "back";
   const hipW = isBack ? d.backHip : d.frontHip;
   const sideWaist = Math.min(isBack ? d.backSideSeam : d.frontSideSeam, hipW);
@@ -213,10 +363,16 @@ function tilePanel(doc, panel, watermark) {
 }
 
 function drawCover(doc, d, watermark) {
+  const isBodice = d.garmentType === "bodice";
   doc.setFontSize(20); doc.setTextColor(31, 111, 168); doc.text("FitPattrn", PMARGIN, 30);
-  doc.setFontSize(11); doc.setTextColor(60); doc.text(`${d.styleLabel || "Straight"} Skirt — made to measure`, PMARGIN, 40);
+  doc.setFontSize(11); doc.setTextColor(60);
+  doc.text(isBodice ? "Basic Bodice — made to measure" : `${d.styleLabel || "Straight"} Skirt — made to measure`, PMARGIN, 40);
   doc.setFontSize(9); doc.setTextColor(90);
-  doc.text(`Waist ${f8(d.waist)}"  Hip ${f8(d.hip)}"  Bust dist ${f8(d.bust)}"  Length ${f8(d.skirtLength)}"`, PMARGIN, 52);
+  if (isBodice) {
+    doc.text(`Bust ${f8(d.raw.bust)}"  Waist ${f8(d.raw.waist)}"  FWL ${f8(d.frontWaistLength)}"  BWL ${f8(d.backWaistLength)}"`, PMARGIN, 52);
+  } else {
+    doc.text(`Waist ${f8(d.waist)}"  Hip ${f8(d.hip)}"  Bust dist ${f8(d.bust)}"  Length ${f8(d.skirtLength)}"`, PMARGIN, 52);
+  }
   doc.setLineWidth(0.3); doc.setDrawColor(0); doc.rect(PMARGIN, 65, 50, 50);
   doc.setFontSize(8); doc.setTextColor(60); doc.text("Print at 100% (no scaling). This square must measure 50mm.", PMARGIN, 122);
   doc.text("Tape sheets matching the overlap edges and the page grid.", PMARGIN, 128);
@@ -225,7 +381,9 @@ function drawCover(doc, d, watermark) {
   doc.setFontSize(8); doc.setTextColor(60);
   doc.text("Notches (small triangle marks) help you align and join the pieces:", PMARGIN, 148);
   doc.text("\u2022 'side' notches on Front and Back mark the side seams that sew together.", PMARGIN, 154);
-  doc.text("\u2022 'hip' marks the hip line for alignment. 'zipper end' marks where the back zipper stops.", PMARGIN, 160);
+  doc.text(isBodice
+    ? "\u2022 'shoulder' and 'underarm' notches on Front and Back mark the shoulder and armhole match points."
+    : "\u2022 'hip' marks the hip line for alignment. 'zipper end' marks where the back zipper stops.", PMARGIN, 160);
   doc.text("\u2022 'dart' marks fold points at the waist. Match labels on Front and Back when sewing.", PMARGIN, 166);
   if (watermark) { doc.setFontSize(16); doc.setTextColor(200); doc.text("TRIAL COPY — watermarked", PMARGIN, 140); }
 }
@@ -351,11 +509,29 @@ function buildPreviewImages(d, maxPages) {
 }
 
 // ── input sanitation ─────────────────────────────────────────────────────────
-function buildDraft(measurements, style) {
-  const num = (v, fallback) => {
-    const n = Number(v);
-    return Number.isFinite(n) && n > 0 ? n : fallback;
-  };
+function num(v, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function buildDraft(measurements, style, garmentType) {
+  if (garmentType === "bodice") {
+    const d = draftBodice({
+      bust: num(measurements?.bust, 35.5),
+      waist: num(measurements?.waist, 28),
+      hips: num(measurements?.hips, 37.5),
+      frontWaistLength: num(measurements?.frontWaistLength, 15),
+      backWaistLength: num(measurements?.backWaistLength, 15.5),
+      bustDistance: num(measurements?.bustDistance, 7),
+      bustPoint: num(measurements?.bustPoint, 10),
+      shoulderLength: num(measurements?.shoulderLength, 5),
+      frontChest: num(measurements?.frontChest, 6.5),
+      backChest: num(measurements?.backChest, 7),
+      neckline: num(measurements?.neckline, 14.5),
+    });
+    d.garmentType = "bodice";
+    return d;
+  }
   const d = draftSkirt({
     waist: num(measurements?.waist, 28),
     hip: num(measurements?.hip, 37.5),
@@ -363,6 +539,7 @@ function buildDraft(measurements, style) {
     skirtLength: num(measurements?.skirtLength, 22),
   });
   d.style = STYLE_LABELS[style] ? style : "straight";
+  d.garmentType = "skirt";
   return d;
 }
 
@@ -377,8 +554,8 @@ export async function POST(request) {
     });
   }
 
-  const { mode, measurements, style, maxPreview } = body || {};
-  const d = buildDraft(measurements, style);
+  const { mode, measurements, style, maxPreview, garmentType } = body || {};
+  const d = buildDraft(measurements, style, garmentType);
 
   if (mode === "preview") {
     const { imgs, total } = buildPreviewImages(d, Math.min(Number(maxPreview) || 3, 6));
@@ -394,11 +571,12 @@ export async function POST(request) {
     const dd = { ...d, styleLabel: styleLabelOf(d.style) };
     const doc = buildPatternPDF(dd, false);
     const arraybuffer = doc.output("arraybuffer");
+    const filename = d.garmentType === "bodice" ? "fitpattrn-bodice.pdf" : "fitpattrn-skirt.pdf";
     return new Response(Buffer.from(arraybuffer), {
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": 'attachment; filename="fitpattrn-skirt.pdf"',
+        "Content-Disposition": `attachment; filename="${filename}"`,
       },
     });
   }
